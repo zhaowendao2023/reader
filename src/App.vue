@@ -17,8 +17,8 @@
   </div>
 </template>
 <script setup>
-import { useBooks } from "./store/loadBooks";
-import { useSettings } from "./store/settings";
+import { useRoute } from "vue-router";
+import { useBooks } from "./store/loadBooks";import { useSettings } from "./store/settings";
 import { darkTheme } from "naive-ui";
 import { ensureCoverCache, cleanupLegacyCoverCache } from "./utils/bookData";
 import { openGenericMenu } from "./utils/contextMenu";
@@ -32,8 +32,14 @@ const theme = ref({});
 
 // 全局拦截系统右键/长按菜单：卡片上已由 Home 打开条目菜单并 stopPropagation，
 // 其余区域一律改为自定义通用菜单。
+// 例外：媒体展示/播放阶段（视频、图集、阅读）不弹任何菜单——右键或长按在观看中
+// 只会打断画面，且这些页面没有任何条目级操作。
+const MEDIA_STAGE_ROUTES = new Set(["VideoPlayer", "MediaViewer", "Reading"]);
+const route = useRoute();
+
 const onGlobalContextMenu = (e) => {
   e.preventDefault();
+  if (MEDIA_STAGE_ROUTES.has(route.name)) return;
   openGenericMenu(e.clientX, e.clientY);
 };
 

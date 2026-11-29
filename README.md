@@ -43,7 +43,7 @@ pnpm tauri dev *> tauri-dev.log 2>&1
 
 - **视频需要 libmpv**：`pnpm install` 的 `postinstall` 会自动把 `libmpv-2.dll`（约 98 MB）下载到 `src-tauri/`，带进度条；已存在且哈希匹配则跳过，网络失败只警告不阻断安装，可用 `pnpm mpv:fetch` 补下。运行时按 `reader.exe` 同目录查找该 DLL，缺失时视频与视频封面不可用。仓库不入库该 DLL，打包时由 `bundle.resources` 从 `src-tauri/libmpv-2.dll` 投放；分发合规见 `src-tauri/NOTICE.md`。
 - **需要 CDP 调试端口时**用 `scripts/dev-launch.ps1`：它会临时给 `tauri.conf.json` 注入 `--remote-debugging-port=9222`，退出后自动还原。仓库里的配置**不再保留**调试端口。
-- **Android**：需要本地生成 `src-tauri/gen/android` 工程与 Kotlin 插件；这部分不在版本库内，详见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)。
+- **Android**：`src-tauri/gen/android` 是本地生成的工程，不入库；手写的 Kotlin 插件（系统栏 / 全文件访问 / ExoPlayer 视频）真源在 `src-tauri/android/kotlin/`。新机器顺序：`pnpm tauri android init` → `pnpm android:restore` → `pnpm tauri android build`，且必须用 JDK 17。详见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)。
 
 ### 残留 Vite 占住 1420 端口
 

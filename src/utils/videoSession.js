@@ -336,6 +336,7 @@ export const useVideoSession = ({
       side: "right",
       icon: volumeIcon.value,
       primary: primary ?? `音量 ${volume.value}`,
+      value: volume.value,
     });
     // 手势滑动时只弹 HUD，不唤醒整个控制栏。
     if (!quiet) pokeChrome();

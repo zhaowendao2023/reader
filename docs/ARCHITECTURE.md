@@ -51,7 +51,9 @@
   **获取 DLL（新机器首次打包前置）**：`pnpm install` 的 `postinstall` 会自动执行 `scripts/fetch-mpv.mjs` 下载 [zhongfly/mpv-winbuild](https://github.com/zhongfly/mpv-winbuild/releases/tag/2026-11-26-1eab28e7b5) 的 `mpv-dev-lgpl-x86_64-20261126-git-1eab28e7b5.7z`（约 29 MB，解压后 DLL 约 98 MB）并解压出 `src-tauri/libmpv-2.dll`，带进度显示。脚本内写死了构建 tag、压缩包 `sha256=11a3542196c377fc2e8a1e9aa86acfd3b82ed2b738d057c238bd93e39d4847e9` 和 DLL 哈希，按 `ghfast.top` → `gh-proxy.com` → GitHub 直连的顺序回退；DLL 已存在且哈希匹配时跳过，网络失败只警告、不阻断安装。需要补下或强制重下时执行 `pnpm mpv:fetch`（追加 `-- --force` 强制）。缺失时 `tauri build` 会失败。分发合规（LGPL 声明与可替换说明）见 `src-tauri/NOTICE.md`，随包投放。
 
 - **Android**：视频走 `video.rs` → Kotlin `VideoPlugin`（ExoPlayer）；系统栏/返回键/全文件访问也是 Kotlin 插件。
-- **Android 工程不在版本库内**：`src-tauri/gen/` 被 `.gitignore` 忽略，Kotlin 实现（`SystemUiPlugin` / `AllFilesPlugin` / `VideoPlugin`）只存在于本地生成的工程。新机器要构建 Android 端，需先 `tauri android init` 并补齐这些插件源码。
+  - `MainActivity` 把实体返回键与 Android 13+ 预测性返回统一交给 `onBackPressedDispatcher`，再 `evaluateJavascript` 调前端 `window.__handleAndroidBack()`；只有前端判定已在主界面并返回 `"exit"` 时才 `finish()`（模板自带的 `WryActivity` 只看 `WebView.canGoBack()`，会直接退出应用）。
+  - `VideoPlugin` 的 `TextureView` 必须垫在 WebView 之下：前端把舞台做成全屏透明的「洞」，控制栏/HUD 都画在 WebView 上，放上面会把它们一起盖掉。`TextureView` 默认把画面铺满 view，所以等比适配要把「铺满」的逆比例（`sx`/`sy`）乘进 transform，否则画面会被放大裁切。黑边不能用 `TextureView.setBackgroundColor`（它不支持背景 drawable，会直接抛错），黑底放在外层 `FrameLayout` 容器上。
+- **Android 工程本体不入库，手写部分入库**：`src-tauri/gen/` 被 `.gitignore` 忽略，`tauri android init` 生成的只是原版 Tauri 骨架。我们自己的那层真源在 `src-tauri/android/kotlin/`（`SystemUiPlugin` / `AllFilesPlugin` / `VideoPlugin`）加脚本 `scripts/android-restore.mjs`，它把插件源码、清单权限（`MANAGE_EXTERNAL_STORAGE` 等）和 `media3-exoplayer`/`core-ktx` 依赖落回生成目录。新机器或重新 init 之后：`pnpm tauri android init` → `pnpm android:restore` → `pnpm tauri android build`（需要 JDK 17，AGP 8.11 的硬要求）。脚本幂等，重复执行只报实际改动。
 
 ## 已知工程风险
 

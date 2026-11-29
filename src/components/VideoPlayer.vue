@@ -5,10 +5,7 @@ import { useBooks } from "../store/loadBooks";
 import { useSettings } from "../store/settings";
 import { covers, canonKey } from "../store/browserCache";
 import { flushProgress } from "../utils/progress";
-import { closeContextMenu, openContextMenu, openGenericMenu } from "../utils/contextMenu";
-import { buildItemMenu } from "../utils/itemMenu";
-import { useItemActions } from "../utils/itemActions";
-import { useCellLongPress } from "../utils/longPress";
+import { closeContextMenu } from "../utils/contextMenu";
 import { enterSystemUIImmersive, exitSystemUIImmersive } from "../utils/systemBar";
 // 播放会话（命令/轮询/续播/音量倍速）与时间格式化都在 videoSession 里，
 // 本组件只保留视图状态：舞台、手势、控制栏、播放列表、全屏。
@@ -61,6 +58,8 @@ const playbackHud = reactive({
   icon: "",
   primary: "",
   secondary: "",
+  // 0-100，有值时才画胶囊底部的进度条（亮度/音量/进度预览）。
+  value: null,
   hideTimer: null,
 });
 
@@ -71,12 +70,13 @@ let brightnessTimer = null;
 let resizeRaf = null;
 let stageObserver = null;
 
-const showPlaybackHud = ({ type, side = "center", icon = "", primary, secondary = "", hold = false }) => {
+const showPlaybackHud = ({ type, side = "center", icon = "", primary, secondary = "", value = null, hold = false }) => {
   playbackHud.type = type;
   playbackHud.side = side;
   playbackHud.icon = icon;
   playbackHud.primary = primary;
   playbackHud.secondary = secondary;
+  playbackHud.value = value;
   playbackHud.visible = true;
   clearTimeout(playbackHud.hideTimer);
   if (!hold) {
@@ -180,26 +180,6 @@ const {
   toggleMute,
 } = session;
 
-const { copyPath, revealPath, requestDelete } = useItemActions({
-  onDeleted: async (item) => {
-    const removedKey = canonKey(item.path || item.key);
-    const wasCurrent = canonKey(currentFile.value) === removedKey;
-    const oldIndex = index.value;
-    files.value = files.value.filter((f) => canonKey(f.path) !== removedKey);
-    if (!files.value.length) {
-      currentFile.value = "";
-      state.value = null;
-      await invoke(vcmd("stop"), { id: 0 }).catch(() => {});
-      return;
-    }
-    if (wasCurrent) {
-      index.value = Math.min(oldIndex, files.value.length - 1);
-      await play(files.value[index.value].path);
-    } else if (index.value >= files.value.length) {
-      index.value = files.value.length - 1;
-    }
-  },
-});
 
 const fileName = computed(() => {
   const p = currentFile.value;
@@ -212,51 +192,6 @@ const seekFill = computed(() => {
   const pos = dragPos.value ?? state.value?.position ?? 0;
   if (!dur) return 0;
   return Math.min(100, Math.max(0, (pos / dur) * 100));
-});
-
-// 播放列表行索引：右键/长按命中判断用，与渲染同源。
-const playlistMap = new Map();
-const rebuildPlaylistMap = () => {
-  playlistMap.clear();
-  for (const f of files.value) playlistMap.set(f.path, f);
-};
-watch(files, rebuildPlaylistMap, { immediate: true });
-
-const openPlaylistItemMenu = (file, x, y) => {
-  openContextMenu({
-    x,
-    y,
-    items: buildItemMenu({
-      item: file,
-      isAndroid: booksStore.platform === "android",
-      showTags: false,
-      actions: { copyPath, revealPath, requestDelete },
-      open: {
-        label: "播放",
-        icon: "play",
-        onOpen: () => {
-          const i = files.value.findIndex((f) => f.path === file.path);
-          if (i >= 0) playIndex(i);
-        },
-      },
-    }),
-  });
-};
-
-const onPlaylistContextMenu = (e) => {
-  e.preventDefault();
-  e.stopPropagation();
-  const cell = e.target?.closest?.(".pl-item");
-  const hit = cell?.dataset?.key ? playlistMap.get(cell.dataset.key) : null;
-  if (hit) openPlaylistItemMenu(hit, e.clientX, e.clientY);
-  else openGenericMenu(e.clientX, e.clientY);
-};
-
-const longPress = useCellLongPress({
-  selector: ".pl-item",
-  resolveHit: (cell) => playlistMap.get(cell.dataset.key) || null,
-  onHit: (hit, x, y) => openPlaylistItemMenu(hit, x, y),
-  onEmpty: (x, y) => openGenericMenu(x, y),
 });
 
 const chooseSpeed = (speed) => {
@@ -419,6 +354,7 @@ const onStageTouchMove = (e) => {
         icon: dx < 0 ? "skip-back" : "skip-forward",
         primary: dx < 0 ? "向后滑动" : "向前滑动",
         secondary: `${fmt(target)} / ${fmt(duration)}`,
+        value: duration > 0 ? (target / duration) * 100 : null,
         hold: true,
       });
     }
@@ -433,7 +369,7 @@ const onStageTouchMove = (e) => {
   if (gesture.type === "brightness") {
     brightness.value = v;
     pushBrightness();
-    showPlaybackHud({ type: "brightness", side: "left", icon: "sun", primary: `亮度 ${v}` });
+    showPlaybackHud({ type: "brightness", side: "left", icon: "sun", primary: `亮度 ${v}`, value: v });
   } else {
     // 手势音量走会话的 applyVolume，与滚轮/滑杆共用同一套 HUD 与非零值记忆。
     applyVolume(v, { primary: `音量 ${v}`, quiet: true });
@@ -821,18 +757,16 @@ onUnmounted(() => {
 <template>
   <div class="video-page" :class="{ 'is-idle': !chromeVisible, 'has-video': !!currentFile && !!state }">
     <div class="video-backdrop" :style="backdropStyle"></div>
-    <span class="ghost-word">影</span>
 
     <header class="top-chrome" data-tauri-drag-region :class="{ 'chrome-hidden': !chromeVisible }">
-      <button class="circle-btn" title="返回" @click="goBack">
-        <Icon id="arrow-left" :size="18" />
+      <button class="bar-btn" title="返回" @click="goBack">
+        <Icon id="arrow-left" :size="20" />
       </button>
       <div class="head-titles" data-tauri-drag-region>
-        <div class="kicker">02 / VIDEO · 放映室</div>
         <h1 class="head-title" data-tauri-drag-region>{{ fileName || "未载入影片" }}</h1>
-        <div v-if="state?.codec || files.length" class="head-meta mono">
-          <span v-if="files.length">{{ index + 1 }} / {{ files.length }}</span>
-          <i v-if="state?.codec"></i>
+        <div v-if="state?.codec || files.length > 1" class="head-meta mono">
+          <span v-if="files.length > 1">{{ index + 1 }} / {{ files.length }}</span>
+          <i v-if="state?.codec && files.length > 1"></i>
           <span v-if="state?.codec">{{ state.codec }}</span>
         </div>
       </div>
@@ -840,12 +774,12 @@ onUnmounted(() => {
       <div class="head-actions">
         <button
           v-if="files.length > 1"
-          class="circle-btn"
+          class="bar-btn"
           :class="{ on: playlistOpen }"
           title="播放列表"
           @click="togglePlaylist"
         >
-          <Icon id="list" :size="17" />
+          <Icon id="list" :size="20" />
         </button>
       </div>
     </header>
@@ -871,66 +805,42 @@ onUnmounted(() => {
           {{ error || "播放已结束" }}
         </div>
       </div>
+    </div>
 
-      <!-- 统一播放 HUD：进退、播放、倍速、亮度与音量 -->
-      <transition name="hud">
-        <div
-          v-if="playbackHud.visible"
-          class="playback-hud"
-          :class="['is-' + playbackHud.type, 'is-' + playbackHud.side]"
-        >
-          <Icon v-if="playbackHud.icon" :id="playbackHud.icon" :size="24" />
+    <!-- 统一播放 HUD：进退、播放、倍速、亮度与音量 -->
+    <transition name="hud">
+      <div v-if="playbackHud.visible" class="playback-hud" :class="'is-' + playbackHud.type">
+        <span class="hud-icon">
+          <Icon v-if="playbackHud.icon" :id="playbackHud.icon" :size="20" />
+        </span>
+        <div class="hud-text">
           <span class="hud-primary">{{ playbackHud.primary }}</span>
           <span v-if="playbackHud.secondary" class="hud-secondary mono">{{ playbackHud.secondary }}</span>
         </div>
-      </transition>
-
-      <aside
-        class="playlist"
-        :class="{ open: playlistOpen }"
-        @contextmenu="onPlaylistContextMenu"
-        @touchstart="longPress.onTouchStart"
-        @touchmove="longPress.onTouchMove"
-        @touchend="longPress.onTouchEnd"
-        @touchcancel="longPress.onTouchCancel"
-      >
-        <div class="pl-head">
-          <div class="pl-title">
-            <div class="kicker">PLAYLIST · 播放列表</div>
-            <span class="pl-count mono">{{ files.length }}</span>
-          </div>
-          <button class="pl-close" title="收起" @click="togglePlaylist">
-            <Icon id="x" :size="15" />
-          </button>
-        </div>
-        <ul class="pl-list">
-          <li
-            v-for="(f, i) in files"
-            :key="f.path"
-            class="pl-item"
-            :class="{ active: i === index }"
-            :data-key="f.path"
-            @click="longPress.onCellClick(() => playIndex(i))"
-          >
-            <span class="pl-idx mono">{{ String(i + 1).padStart(2, "0") }}</span>
-            <img
-              v-if="covers[canonKey(f.path)]"
-              :src="covers[canonKey(f.path)]"
-              class="pl-thumb"
-              alt=""
-              loading="lazy"
-              decoding="async"
-            />
-            <span class="pl-name">{{ f.name }}</span>
-            <Icon v-if="i === index" id="play" :size="13" class="pl-play" />
-          </li>
-        </ul>
-      </aside>
-    </div>
+        <span v-if="playbackHud.value != null" class="hud-track">
+          <i :style="{ width: playbackHud.value + '%' }"></i>
+        </span>
+      </div>
+    </transition>
 
     <footer class="bottom-chrome" :class="{ 'chrome-hidden': !chromeVisible }">
       <div class="bar">
-        <div class="bar-seek">
+        <div class="bar-transport">
+          <button v-if="files.length > 1" class="bar-btn" title="上一个" @click="prev">
+            <Icon id="skip-back" :size="20" />
+          </button>
+          <button v-if="state" class="bar-btn play" :title="state.paused ? '播放' : '暂停'" @click="togglePause">
+            <Icon :id="state.paused ? 'play' : 'pause'" :size="26" />
+          </button>
+          <button v-else class="bar-btn play" disabled title="暂停">
+            <Icon id="play" :size="26" />
+          </button>
+          <button v-if="files.length > 1" class="bar-btn" title="下一个" @click="next">
+            <Icon id="skip-forward" :size="20" />
+          </button>
+        </div>
+
+        <div class="bar-progress">
           <span class="seek-time mono">{{ state ? fmt(dragPos ?? state.position) : "--:--" }}</span>
           <input
             v-if="state"
@@ -946,79 +856,55 @@ onUnmounted(() => {
             @pointerup="commitSeek"
             @keyup="commitSeek"
           />
-          <span class="seek-time mono dim">{{ state ? fmt(state.duration) : "--:--" }}</span>
+          <span class="seek-time mono dur">{{ state ? fmt(state.duration) : "--:--" }}</span>
         </div>
-        <div class="bar-controls">
-          <div class="bar-info">
-            <span v-if="error" class="bar-err">{{ error }}</span>
-            <span v-else-if="files.length > 1" class="bar-chip mono">
-              {{ index + 1 }} / {{ files.length }}
-            </span>
-          </div>
-          <div class="bar-center">
-            <button v-if="files.length > 1" class="ctrl-btn" title="上一个" @click="prev">
-              <Icon id="skip-back" :size="17" />
+
+        <div class="bar-side">
+          <span v-if="error" class="bar-err">{{ error }}</span>
+          <div class="speed-wrap">
+            <button
+              class="bar-btn speed-btn mono"
+              :class="{ on: speedOpen }"
+              :title="speedOpen ? '收起倍速' : '播放倍速'"
+              @click="toggleSpeed"
+            >
+              {{ speedLabel }}
             </button>
-            <button v-if="state" class="play-btn" :title="state.paused ? '播放' : '暂停'" @click="togglePause">
-              <Icon :id="state.paused ? 'play' : 'pause'" :size="20" />
-            </button>
-            <button v-else class="play-btn" disabled title="暂停">
-              <Icon id="play" :size="20" />
-            </button>
-            <button v-if="files.length > 1" class="ctrl-btn" title="下一个" @click="next">
-              <Icon id="skip-forward" :size="17" />
-            </button>
-          </div>
-          <div class="bar-side">
-            <div class="speed-wrap">
+            <div v-if="speedOpen" class="speed-pop" @pointerdown.stop>
               <button
-                class="ctrl-btn speed-btn mono"
-                :class="{ on: speedOpen }"
-                :title="speedOpen ? '收起倍速' : '播放倍速'"
-                @click="toggleSpeed"
+                v-for="speed in SPEED_OPTIONS"
+                :key="speed"
+                class="speed-option mono"
+                :class="{ active: playbackSpeed === speed }"
+                @click="chooseSpeed(speed)"
               >
-                {{ speedLabel }}
+                {{ speed }}×
               </button>
-              <div v-if="speedOpen" class="speed-pop" @pointerdown.stop>
-                <button
-                  v-for="speed in SPEED_OPTIONS"
-                  :key="speed"
-                  class="speed-option mono"
-                  :class="{ active: playbackSpeed === speed }"
-                  @click="chooseSpeed(speed)"
-                >
-                  {{ speed }}×
-                </button>
+            </div>
+          </div>
+          <div class="volume-wrap">
+            <button class="bar-btn" :title="volumeOpen ? '收起音量' : '音量'" @click="toggleVolume">
+              <Icon :id="volumeIcon" :size="20" />
+            </button>
+            <div v-if="volumeOpen" class="volume-pop" @pointerdown.stop>
+              <span class="volume-num mono">{{ volume }}</span>
+              <div class="volume-slider-box">
+                <input
+                  type="range"
+                  class="volume-slider"
+                  min="0"
+                  max="100"
+                  step="1"
+                  :value="volume"
+                  :style="{ '--fill': volume + '%' }"
+                  @input="onVolumeInput"
+                />
               </div>
             </div>
-            <div class="volume-wrap">
-              <button
-                class="ctrl-btn"
-                :title="volumeOpen ? '收起音量' : '音量'"
-                @click="toggleVolume"
-              >
-                <Icon :id="volumeIcon" :size="17" />
-              </button>
-              <div v-if="volumeOpen" class="volume-pop" @pointerdown.stop>
-                <span class="volume-num mono">{{ volume }}</span>
-                <div class="volume-slider-box">
-                  <input
-                    type="range"
-                    class="volume-slider"
-                    min="0"
-                    max="100"
-                    step="1"
-                    :value="volume"
-                    :style="{ '--fill': volume + '%' }"
-                    @input="onVolumeInput"
-                  />
-                </div>
-              </div>
-            </div>
-            <button class="ctrl-btn" :title="fullscreen ? '退出全屏' : '全屏'" @click="toggleFullscreen">
-              <Icon :id="fullscreen ? 'minimize' : 'maximize'" :size="17" />
-            </button>
           </div>
+          <button class="bar-btn" :title="fullscreen ? '退出全屏' : '全屏'" @click="toggleFullscreen">
+            <Icon :id="fullscreen ? 'minimize' : 'maximize'" :size="20" />
+          </button>
         </div>
       </div>
     </footer>
@@ -1027,23 +913,66 @@ onUnmounted(() => {
     <div v-if="!chromeVisible && state?.duration" class="mini-seek" aria-hidden="true">
       <span class="mini-seek-fill" :style="{ width: seekFill + '%' }"></span>
     </div>
+
+    <!-- 播放列表：右侧滑出的面板，点遮罩收起 -->
+    <transition name="fade">
+      <div v-if="playlistOpen" class="panel-scrim" @click="togglePlaylist"></div>
+    </transition>
+    <aside
+      class="playlist"
+      :class="{ open: playlistOpen }"
+    >
+      <div class="pl-head">
+        <span class="pl-title">播放列表</span>
+        <span class="pl-count mono">{{ files.length }}</span>
+        <button class="pl-close" title="收起" @click="togglePlaylist">
+          <Icon id="x" :size="18" />
+        </button>
+      </div>
+      <ul class="pl-list">
+        <li
+          v-for="(f, i) in files"
+          :key="f.path"
+          class="pl-item"
+          :class="{ active: i === index }"
+          :data-key="f.path"
+          @click="playIndex(i)"
+        >
+          <span class="pl-idx mono">{{ String(i + 1).padStart(2, "0") }}</span>
+          <img
+            v-if="covers[canonKey(f.path)]"
+            :src="covers[canonKey(f.path)]"
+            class="pl-thumb"
+            alt=""
+            loading="lazy"
+            decoding="async"
+          />
+          <span class="pl-name">{{ f.name }}</span>
+          <Icon v-if="i === index" id="play" :size="13" class="pl-play" />
+        </li>
+      </ul>
+    </aside>
   </div>
 </template>
 
 <style scoped lang="scss">
+/* 播放页配色跟随参考实现（Kazumi 播放器）：纯黑舞台、白色控制层、
+   上下渐变遮罩，没有品牌色。播放器是独立的暗场景，不参与浅色主题。 */
 .video-page {
-  --p-bg: #050506;
-  --p-panel: rgba(10, 10, 14, 0.72);
-  --p-line: rgba(255, 255, 255, 0.09);
-  --p-text: #f4f1e9;
-  --p-text-2: rgba(244, 241, 233, 0.58);
-  --p-text-3: rgba(244, 241, 233, 0.32);
-  --p-accent: #ff5c39;
-  --p-accent-2: #ffb36b;
+  --p-bg: #000;
+  --p-panel: rgba(24, 24, 26, 0.92);
+  --p-line: rgba(255, 255, 255, 0.1);
+  --p-text: #fff;
+  --p-text-2: rgba(255, 255, 255, 0.62);
+  --p-text-3: rgba(255, 255, 255, 0.38);
 
   position: fixed;
   inset: 0;
   overflow: hidden;
+  /* 播放页不参与文本选择/长按呼出菜单 */
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
   background: transparent;
   color: var(--p-text);
 }
@@ -1054,8 +983,7 @@ onUnmounted(() => {
   z-index: 0;
   pointer-events: none;
   background:
-    radial-gradient(70% 52% at 82% -8%, rgba(255, 92, 57, 0.07), transparent 58%),
-    radial-gradient(48% 42% at -6% 108%, rgba(214, 255, 63, 0.035), transparent 60%),
+    radial-gradient(70% 52% at 82% -8%, rgba(255, 255, 255, 0.04), transparent 58%),
     var(--p-bg);
   -webkit-mask-image: linear-gradient(#000 0 0), linear-gradient(#000 0 0);
   -webkit-mask-size: 100% 100%, var(--hole-w, 0px) var(--hole-h, 0px);
@@ -1069,21 +997,6 @@ onUnmounted(() => {
   mask-composite: exclude;
 }
 
-.ghost-word {
-  position: absolute;
-  top: 18px;
-  right: 2vw;
-  z-index: 0;
-  font-family: var(--serif);
-  font-size: clamp(180px, 26vw, 420px);
-  font-weight: 900;
-  line-height: 0.9;
-  color: transparent;
-  -webkit-text-stroke: 1px rgba(244, 241, 233, 0.04);
-  pointer-events: none;
-  user-select: none;
-}
-
 .video-page.has-video .video-backdrop {
   /* Android 上 TextureView 在 WebView 之下，靠这里透明露出视频；
      直接整层透明，不依赖 -webkit-mask 挖洞（Android WebView 上
@@ -1093,80 +1006,136 @@ onUnmounted(() => {
   mask-image: none;
 }
 
-.video-page.has-video .ghost-word {
-  opacity: 0;
-}
-
+/* ===== 控制层通用 ===== */
 .top-chrome,
 .bottom-chrome {
   position: absolute;
+  left: 0;
+  right: 0;
   z-index: 6;
   opacity: 1;
   transform: translateY(0);
-  transition: opacity 0.3s var(--ease-out), transform 0.35s var(--ease-out);
+  transition: opacity 0.28s var(--ease-out), transform 0.32s var(--ease-out);
 
   &.chrome-hidden {
     opacity: 0;
-    transform: translateY(-14px);
     pointer-events: none;
   }
 }
 
 .top-chrome {
-  top: 14px;
-  left: 22px;
-  right: 22px;
-  height: 60px;
-  margin: 0;
+  top: 0;
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 0 10px 0 12px;
-  border: 1px solid var(--p-line);
-  border-radius: 18px;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.012)),
-    rgba(8, 8, 12, 0.58);
-  backdrop-filter: blur(22px) saturate(1.3);
-  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
+  gap: 2px;
+  padding: max(env(safe-area-inset-top, 0px), 8px) 12px 14px 4px;
+
+  /* 遮罩跟着控制层一起淡出，视频始终可见 */
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 -34px;
+    z-index: -1;
+    pointer-events: none;
+    background: linear-gradient(180deg, rgba(0, 0, 0, 0.62), rgba(0, 0, 0, 0.24) 58%, transparent);
+  }
+
+  &.chrome-hidden {
+    transform: translateY(-24px);
+  }
 }
 
-.circle-btn {
-  width: 40px;
-  height: 40px;
+.bottom-chrome {
+  bottom: 0;
+  padding: 26px 12px max(env(safe-area-inset-bottom, 0px), 8px);
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset: -30px 0 0;
+    z-index: -1;
+    pointer-events: none;
+    background: linear-gradient(0deg, rgba(0, 0, 0, 0.72), rgba(0, 0, 0, 0.28) 56%, transparent);
+  }
+
+  &.chrome-hidden {
+    transform: translateY(24px);
+  }
+}
+
+.bar-btn {
   flex-shrink: 0;
+  width: 44px;
+  height: 44px;
   display: grid;
   place-items: center;
-  border: 1px solid var(--p-line);
+  padding: 0;
+  border: 0;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.045);
-  color: var(--p-text-2);
+  background: transparent;
+  color: #fff;
   cursor: pointer;
-  backdrop-filter: blur(10px);
-  transition: transform 0.25s var(--ease-out), border-color 0.25s, color 0.25s;
+  transition: background 0.2s, transform 0.2s var(--ease-out), opacity 0.2s;
 
   &:hover {
-    color: #fff;
-    border-color: rgba(255, 255, 255, 0.34);
-    background: rgba(255, 255, 255, 0.08);
-    transform: translateY(-1px);
+    background: rgba(255, 255, 255, 0.12);
+  }
+
+  &:active {
+    transform: scale(0.94);
   }
 
   &.on {
-    color: var(--p-accent);
-    border-color: var(--p-accent);
-    box-shadow: 0 0 0 3px rgba(255, 92, 57, 0.12);
+    background: rgba(255, 255, 255, 0.16);
+  }
+
+  &:disabled {
+    opacity: 0.35;
+    background: transparent;
+    cursor: default;
   }
 }
 
+.bar-btn.play {
+  width: 52px;
+  height: 52px;
+}
+
+/* ===== 顶栏 ===== */
 .head-titles {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 3px;
+  padding: 0 4px;
+}
 
-  .kicker {
-    color: var(--p-text-3);
+.head-title {
+  margin: 0;
+  font-family: var(--sans);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1.3;
+  color: #fff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.head-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: var(--p-text-2);
+
+  i {
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.4);
   }
 }
 
@@ -1177,41 +1146,14 @@ onUnmounted(() => {
   height: 100%;
 }
 
-.head-title {
-  font-family: var(--serif);
-  font-size: clamp(16px, 1.8vw, 22px);
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  line-height: 1.15;
-  color: var(--p-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.head-meta {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 9.5px;
-  letter-spacing: 0.16em;
-  color: var(--p-text-3);
-
-  i {
-    width: 3px;
-    height: 3px;
-    border-radius: 50%;
-    background: var(--p-accent);
-  }
-}
-
 .head-actions {
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 2px;
 }
 
+/* ===== 舞台 ===== */
 .stage-row {
   position: absolute;
   inset: 0;
@@ -1240,22 +1182,11 @@ onUnmounted(() => {
   /* 默认即全屏黑底（载入中），播放时切透明露出 mpv；布局不变、无跳变 */
   border-radius: 0;
   transition: border-radius 0.35s var(--ease-out), border-color 0.35s var(--ease-out);
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.02), transparent 30%),
-    #000;
+  background: #000;
   border: none;
   box-shadow: none;
   overflow: hidden;
   touch-action: none;
-
-  &::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: 1;
-    pointer-events: none;
-    background: radial-gradient(130% 100% at 50% 50%, transparent 74%, rgba(0, 0, 0, 0.22) 100%);
-  }
 }
 
 .video-page.has-video .stage-row {
@@ -1270,10 +1201,6 @@ onUnmounted(() => {
   box-shadow: none;
 }
 
-.video-page.has-video .stage::after {
-  display: none;
-}
-
 .stage-note {
   position: relative;
   z-index: 2;
@@ -1286,31 +1213,44 @@ onUnmounted(() => {
   letter-spacing: 0.12em;
   padding: 0 24px;
   text-align: center;
+
+  /* 关键帧在 global.css 里，这里只给载入图标挂动画（此前该类没有样式） */
+  .spin {
+    animation: spin 1s linear infinite;
+  }
 }
 
-/* ===== 播放列表 ===== */
+/* ===== 播放列表（右侧面板） ===== */
+.panel-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  background: linear-gradient(90deg, rgba(0, 0, 0, 0.5), transparent);
+  cursor: pointer;
+}
+
 .playlist {
   position: absolute;
-  top: 84px;
-  right: 22px;
-  bottom: 96px;
-  z-index: 5;
-  width: 0;
-  overflow: hidden;
-  margin: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 7;
+  width: min(380px, 90vw);
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--p-line);
-  border-radius: 18px;
+  overflow: hidden;
   background: var(--p-panel);
-  backdrop-filter: blur(22px) saturate(1.3);
+  border-radius: 28px 0 0 28px;
+  backdrop-filter: blur(30px) saturate(1.2);
+  box-shadow: -20px 0 60px rgba(0, 0, 0, 0.5);
   opacity: 0;
-  transform: translateX(16px);
-  transition: width 0.38s var(--ease-out), opacity 0.3s var(--ease-out), transform 0.38s var(--ease-out);
+  visibility: hidden;
+  transform: translateX(100%);
+  transition: transform 0.32s var(--ease-out), opacity 0.24s var(--ease-out), visibility 0.32s;
 
   &.open {
-    width: 320px;
     opacity: 1;
+    visibility: visible;
     transform: translateX(0);
   }
 }
@@ -1318,44 +1258,43 @@ onUnmounted(() => {
 .pl-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 10px;
-  padding: 16px 18px 14px;
-  border-bottom: 1px solid var(--p-line);
+  padding: max(env(safe-area-inset-top, 0px), 14px) 10px 10px 20px;
   white-space: nowrap;
 }
 
 .pl-title {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: #fff;
 }
 
 .pl-count {
-  flex-shrink: 0;
-  padding: 3px 9px;
-  border: 1px solid var(--p-line);
+  padding: 2px 9px;
   border-radius: 999px;
-  font-size: 9.5px;
-  letter-spacing: 0.16em;
-  color: var(--p-text-3);
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--p-text-2);
 }
 
 .pl-close {
-  width: 30px;
-  height: 30px;
+  margin-left: auto;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
   display: grid;
   place-items: center;
-  border: none;
+  border: 0;
   border-radius: 50%;
   background: transparent;
   color: var(--p-text-2);
   cursor: pointer;
+  transition: background 0.2s, color 0.2s;
 
   &:hover {
-    color: var(--p-accent);
-    background: rgba(255, 77, 46, 0.1);
+    color: #fff;
+    background: rgba(255, 255, 255, 0.1);
   }
 }
 
@@ -1364,67 +1303,56 @@ onUnmounted(() => {
   min-height: 0;
   overflow-y: auto;
   list-style: none;
-  padding: 8px;
+  margin: 0;
+  padding: 2px 10px 16px;
 }
 
 .pl-item {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 11px 10px;
-  border-radius: 10px;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 12px;
   color: var(--p-text-2);
   cursor: pointer;
-  position: relative;
   transition: background 0.2s, color 0.2s;
 
   &:hover {
-    background: rgba(255, 255, 255, 0.05);
-    color: var(--p-text);
+    background: rgba(255, 255, 255, 0.06);
+    color: #fff;
   }
 
   &.active {
-    background: linear-gradient(90deg, rgba(255, 92, 57, 0.13), transparent 85%);
-    color: var(--p-text);
-
-    &::before {
-      content: "";
-      position: absolute;
-      left: 0;
-      top: 9px;
-      bottom: 9px;
-      width: 2px;
-      border-radius: 2px;
-      background: var(--p-accent);
-    }
+    background: rgba(255, 255, 255, 0.14);
+    color: #fff;
 
     .pl-idx {
-      color: var(--p-accent);
+      color: #fff;
     }
   }
 }
 
 .pl-idx {
   flex-shrink: 0;
-  font-size: 10px;
-  letter-spacing: 0.14em;
+  font-size: 11px;
+  letter-spacing: 0.08em;
   color: var(--p-text-3);
 }
 
 .pl-thumb {
   width: 40px;
-  height: 54px;
+  height: 56px;
   flex-shrink: 0;
   border-radius: 8px;
   object-fit: cover;
   display: block;
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(255, 255, 255, 0.06);
 }
 
 .pl-name {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1432,140 +1360,90 @@ onUnmounted(() => {
 
 .pl-play {
   flex-shrink: 0;
-  color: var(--p-accent);
+  color: #fff;
 }
 
 /* ===== 底部控制条 ===== */
-.bottom-chrome {
-  bottom: 14px;
-  left: 22px;
-  right: 22px;
-  padding: 0;
-
-  &.chrome-hidden {
-    transform: translateY(14px);
-  }
-}
-
-/* 控制栏隐藏期间的迷你进度条：贴底一条，不参与命中测试 */
-.mini-seek {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 4;
-  height: 2px;
-  background: rgba(255, 255, 255, 0.12);
-  pointer-events: none;
-}
-
-.mini-seek-fill {
-  display: block;
-  height: 100%;
-  background: var(--p-accent);
-  transition: width 0.2s linear;
-}
-
 .bar {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 6px 14px 8px;
-  border: 1px solid var(--p-line);
-  border-radius: 14px;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.012)),
-    rgba(8, 8, 12, 0.58);
-  backdrop-filter: blur(22px) saturate(1.3);
-  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 14px;
 }
 
-.bar-seek {
+.bar-transport {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.bar-progress {
+  flex: 1 1 220px;
+  min-width: 140px;
   display: flex;
   align-items: center;
   gap: 10px;
 }
 
+.bar-side {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
 .seek {
   flex: 1;
-  height: 3px;
+  height: 4px;
   -webkit-appearance: none;
   appearance: none;
   border-radius: 999px;
   background:
     linear-gradient(
       90deg,
-      var(--p-accent) 0%,
-      var(--p-accent) var(--fill, 0%),
-      rgba(255, 255, 255, 0.14) var(--fill, 0%)
+      #fff 0%,
+      #fff var(--fill, 0%),
+      rgba(255, 255, 255, 0.28) var(--fill, 0%)
     );
   outline: none;
   cursor: pointer;
 
   &::-webkit-slider-thumb {
     -webkit-appearance: none;
-    width: 11px;
-    height: 11px;
+    width: 12px;
+    height: 12px;
     border-radius: 50%;
-    background: #f4f1e9;
+    background: #fff;
     border: none;
-    box-shadow: 0 0 0 3px rgba(244, 241, 233, 0.14), 0 2px 8px rgba(0, 0, 0, 0.5);
-    transition: transform 0.2s var(--ease-out);
+    box-shadow: 0 0 0 8px rgba(255, 255, 255, 0);
+    transition: box-shadow 0.2s var(--ease-out), transform 0.2s var(--ease-out);
   }
 
   &:hover::-webkit-slider-thumb {
-    transform: scale(1.25);
+    transform: scale(1.15);
+    box-shadow: 0 0 0 8px rgba(255, 255, 255, 0.16);
   }
 
   &::-moz-range-thumb {
-    width: 11px;
-    height: 11px;
+    width: 12px;
+    height: 12px;
     border-radius: 50%;
-    background: #f4f1e9;
+    background: #fff;
     border: none;
-    box-shadow: 0 0 0 3px rgba(244, 241, 233, 0.14);
   }
 }
 
 .seek-time {
   flex-shrink: 0;
   min-width: 40px;
-  text-align: right;
-  font-size: 10px;
-  letter-spacing: 0.08em;
-  color: var(--p-text);
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  color: #fff;
   font-variant-numeric: tabular-nums;
 
-  &.dim {
-    color: var(--p-text-3);
-    text-align: left;
+  &.dur {
+    color: var(--p-text-2);
+    text-align: right;
   }
-}
-
-.bar-controls {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  align-items: center;
-  gap: 10px;
-}
-
-.bar-info {
-  justify-self: start;
-  min-width: 0;
-}
-
-.bar-center {
-  justify-self: center;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.bar-side {
-  justify-self: end;
-  display: flex;
-  align-items: center;
-  gap: 8px;
 }
 
 .speed-wrap,
@@ -1576,16 +1454,16 @@ onUnmounted(() => {
 
 .speed-btn {
   width: auto !important;
-  min-width: 42px;
+  min-width: 44px;
   padding: 0 8px;
-  border-radius: 999px !important;
-  font-size: 10px;
-  font-weight: 650;
+  border-radius: 22px !important;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 
   &.on {
-    color: var(--p-accent);
-    border-color: rgba(255, 92, 57, 0.5);
+    background: rgba(255, 255, 255, 0.16);
   }
 }
 
@@ -1597,53 +1475,52 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  min-width: 78px;
+  min-width: 86px;
   padding: 6px;
-  border: 1px solid var(--p-line);
-  border-radius: 14px;
-  background: rgba(8, 8, 12, 0.9);
-  backdrop-filter: blur(22px) saturate(1.3);
-  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.42);
+  border-radius: 16px;
+  background: var(--p-panel);
+  backdrop-filter: blur(24px) saturate(1.2);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
 }
 
 .speed-option {
-  height: 30px;
-  padding: 0 10px;
-  border: none;
-  border-radius: 9px;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
   background: transparent;
   color: var(--p-text-2);
   font-size: 11px;
   text-align: center;
   cursor: pointer;
+  transition: background 0.18s, color 0.18s;
 
-  &:hover,
-  &.active {
+  &:hover {
     color: #fff;
-    background: rgba(255, 255, 255, 0.09);
+    background: rgba(255, 255, 255, 0.08);
   }
 
   &.active {
-    color: var(--p-accent);
+    color: #fff;
+    background: rgba(255, 255, 255, 0.16);
   }
 }
 
 .volume-pop {
   position: absolute;
-  right: -4px;
+  right: -6px;
   bottom: calc(100% + 10px);
   z-index: 8;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  width: 40px;
-  padding: 8px 4px 4px;
-  border: 1px solid var(--p-line);
-  border-radius: 14px;
-  background: rgba(8, 8, 12, 0.82);
-  backdrop-filter: blur(22px) saturate(1.3);
-  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.4);
+  width: 44px;
+  padding: 10px 4px 6px;
+  border-radius: 16px;
+  background: var(--p-panel);
+  backdrop-filter: blur(24px) saturate(1.2);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
 }
 
 .volume-num {
@@ -1663,16 +1540,16 @@ onUnmounted(() => {
 
 .volume-slider {
   width: 116px;
-  height: 3px;
+  height: 4px;
   transform: rotate(-90deg);
   -webkit-appearance: none;
   appearance: none;
   border-radius: 999px;
   background: linear-gradient(
     90deg,
-    var(--p-accent) 0%,
-    var(--p-accent) var(--fill, 100%),
-    rgba(255, 255, 255, 0.14) var(--fill, 100%)
+    #fff 0%,
+    #fff var(--fill, 100%),
+    rgba(255, 255, 255, 0.28) var(--fill, 100%)
   );
   outline: none;
   cursor: pointer;
@@ -1680,70 +1557,19 @@ onUnmounted(() => {
 
   &::-webkit-slider-thumb {
     -webkit-appearance: none;
-    width: 11px;
-    height: 11px;
+    width: 12px;
+    height: 12px;
     border-radius: 50%;
-    background: #f4f1e9;
+    background: #fff;
     border: none;
-    box-shadow: 0 0 0 3px rgba(244, 241, 233, 0.14), 0 2px 8px rgba(0, 0, 0, 0.5);
-    transition: transform 0.2s var(--ease-out);
-  }
-
-  &:hover::-webkit-slider-thumb {
-    transform: scale(1.2);
   }
 
   &::-moz-range-thumb {
-    width: 11px;
-    height: 11px;
+    width: 12px;
+    height: 12px;
     border-radius: 50%;
-    background: #f4f1e9;
+    background: #fff;
     border: none;
-    box-shadow: 0 0 0 3px rgba(244, 241, 233, 0.14);
-  }
-}
-
-.ctrl-btn {
-  width: 32px;
-  height: 32px;
-  display: grid;
-  place-items: center;
-  border: 1px solid var(--p-line);
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.04);
-  color: var(--p-text-2);
-  cursor: pointer;
-  transition: color 0.25s, border-color 0.25s, transform 0.25s var(--ease-out), background 0.25s;
-
-  &:hover {
-    color: #fff;
-    border-color: rgba(255, 255, 255, 0.3);
-    background: rgba(255, 255, 255, 0.08);
-    transform: translateY(-1px);
-  }
-}
-
-.play-btn {
-  width: 38px;
-  height: 38px;
-  display: grid;
-  place-items: center;
-  border: none;
-  border-radius: 50%;
-  background: #f4f1e9;
-  color: #0a0a0e;
-  cursor: pointer;
-  box-shadow: 0 10px 34px rgba(244, 241, 233, 0.18);
-  transition: transform 0.3s var(--ease-spring), box-shadow 0.3s;
-
-  &:hover:not(:disabled) {
-    transform: scale(1.07);
-    box-shadow: 0 14px 40px rgba(244, 241, 233, 0.26);
-  }
-
-  &:disabled {
-    opacity: 0.35;
-    cursor: default;
   }
 }
 
@@ -1753,50 +1579,56 @@ onUnmounted(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 11px;
-  color: #ff7a7a;
+  color: #ff8a8a;
 }
 
-/* ===== 统一播放 HUD ===== */
+/* ===== 统一播放 HUD（左上角胶囊） ===== */
 .playback-hud {
   position: absolute;
-  top: 50%;
+  top: max(env(safe-area-inset-top, 0px), 10px);
+  left: 50%;
   z-index: 9;
-  transform: translateY(-50%);
-  display: flex;
-  flex-direction: column;
+  transform: translateX(-50%);
+  display: grid;
+  grid-template-columns: auto 1fr;
   align-items: center;
-  gap: 6px;
-  min-width: 92px;
-  max-width: min(300px, calc(100vw - 40px));
-  padding: 14px 12px;
-  border: 1px solid var(--p-line);
-  border-radius: 16px;
-  background: rgba(8, 8, 12, 0.72);
-  backdrop-filter: blur(18px) saturate(1.3);
-  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.4);
+  gap: 0 10px;
+  min-width: 200px;
+  max-width: min(340px, calc(100vw - 32px));
+  padding: 5px 12px 5px 5px;
+  border-radius: 30px;
+  background: rgba(28, 28, 30, 0.9);
+  backdrop-filter: blur(20px) saturate(1.2);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
   color: #fff;
   pointer-events: none;
+}
 
-  &.is-left {
-    left: 26px;
-  }
+.hud-icon {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
 
-  &.is-right {
-    right: 26px;
-  }
-
-  &.is-center {
-    left: 50%;
-    transform: translate(-50%, -50%);
-  }
+.hud-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
 }
 
 .hud-primary {
-  font-size: 13px;
-  font-weight: 650;
-  line-height: 1.3;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
   color: #fff;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .hud-secondary {
@@ -1807,73 +1639,98 @@ onUnmounted(() => {
   font-variant-numeric: tabular-nums;
 }
 
+.hud-track {
+  grid-column: 1 / -1;
+  display: block;
+  height: 3px;
+  margin: 4px 4px 2px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.18);
+  overflow: hidden;
+
+  i {
+    display: block;
+    height: 100%;
+    border-radius: 2px;
+    background: #fff;
+    transition: width 0.16s ease-out;
+  }
+}
+
 .hud-enter-active,
 .hud-leave-active {
-  transition: opacity 0.25s var(--ease-out), transform 0.25s var(--ease-out);
+  transition: opacity 0.22s var(--ease-out), transform 0.22s var(--ease-out);
 }
 
 .hud-enter-from,
 .hud-leave-to {
   opacity: 0;
-  transform: translateY(-50%) scale(0.88);
+  transform: translateX(-50%) translateY(-8px) scale(0.92);
 }
 
-.playback-hud.is-center.hud-enter-from,
-.playback-hud.is-center.hud-leave-to {
-  transform: translate(-50%, -50%) scale(0.88);
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 0.24s var(--ease-out);
 }
 
-.bar-chip {
-  padding: 5px 12px;
-  border: 1px solid var(--p-line);
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.03);
-  font-size: 10px;
-  letter-spacing: 0.14em;
-  color: var(--p-text-2);
-  white-space: nowrap;
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
+}
+
+/* 控制栏隐藏期间的迷你进度条：贴底一条，不参与命中测试 */
+.mini-seek {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 4;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.16);
+  pointer-events: none;
+}
+
+.mini-seek-fill {
+  display: block;
+  height: 100%;
+  background: #fff;
+  transition: width 0.2s linear;
 }
 
 @media (max-width: 820px) {
   .top-chrome {
-    top: 10px;
-    left: 12px;
-    right: 12px;
-    height: 56px;
-    padding: 0 8px;
+    padding: max(env(safe-area-inset-top, 0px), 6px) 8px 12px 2px;
   }
 
-  .stage-row {
-    padding: 72px 12px 68px;
-  }
-
-  .video-page.is-idle .stage-row {
-    padding: 0;
-  }
-
-  .playlist {
-    top: 72px;
-    right: 12px;
-    bottom: 88px;
-  }
-
-  .playlist.open {
-    width: min(320px, calc(100vw - 24px));
+  .head-title {
+    font-size: 14px;
   }
 
   .bottom-chrome {
-    bottom: 10px;
-    left: 12px;
-    right: 12px;
-    padding: 0;
+    padding: 22px 8px max(env(safe-area-inset-bottom, 0px), 6px);
   }
 
+  /* 窄屏：进度条单独一行，按钮行在下面 */
+  .bar-progress {
+    order: -1;
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  /* 按钮行铺满整行：播放键靠左，倍速/音量/全屏靠右。
+     不加 space-between 时 flex 会把整行按钮都挤在左边。 */
   .bar {
-    padding: 5px 12px 7px;
+    justify-content: space-between;
+    gap: 2px 8px;
   }
 
-  .head-meta {
-    display: none;
+  .seek-time {
+    font-size: 11px;
+    min-width: 36px;
+  }
+
+  .playlist {
+    width: 90vw;
   }
 }
 

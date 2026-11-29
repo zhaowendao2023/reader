@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "postinstall": "node scripts/fetch-mpv.mjs --soft",
-    "mpv:fetch": "node scripts/fetch-mpv.mjs"
+    "mpv:fetch": "node scripts/fetch-mpv.mjs",
+    "android:restore": "node scripts/android-restore.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

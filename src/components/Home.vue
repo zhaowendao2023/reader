@@ -1199,6 +1199,12 @@ onUnmounted(() => {
     grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
   }
 
+  /* 影像图集的分组网格默认 170px，手机上会顶成两列大卡（比书架大一倍），
+     窄屏跟随书架尺寸，保持两种网格观感一致 */
+  .media-group.is-compact .book-grid {
+    grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  }
+
   /* 主界面入口卡片：全宽堆叠 */
   .hub-grid {
     grid-template-columns: 1fr;
@@ -1356,6 +1362,11 @@ onUnmounted(() => {
    卡片自动变小、默认隐藏名字 */
 @media (max-width: 480px) {
   .book-grid {
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+    gap: 14px 8px;
+  }
+
+  .media-group.is-compact .book-grid {
     grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
     gap: 14px 8px;
   }
