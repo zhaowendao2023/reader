@@ -105,16 +105,20 @@ async fn read_cover_cache_batch(
 }
 
 /// “所有文件访问权限”桥接（Android 11+ 的 MANAGE_EXTERNAL_STORAGE）
+#[cfg(target_os = "android")]
 struct AllFilesAccess<R: tauri::Runtime>(tauri::plugin::PluginHandle<R>);
 
 /// Android 系统栏控制桥接（透明显示 / 沉浸式隐藏）
+#[cfg(target_os = "android")]
 struct SystemUiAccess<R: tauri::Runtime>(tauri::plugin::PluginHandle<R>);
 
+#[cfg(target_os = "android")]
 #[derive(serde::Deserialize)]
 struct BoolValue {
     value: bool,
 }
 
+#[cfg(target_os = "android")]
 #[derive(serde::Deserialize)]
 struct StringValue {
     value: String,
@@ -133,6 +137,7 @@ fn check_all_files_access(app: tauri::AppHandle) -> bool {
     }
     #[cfg(not(target_os = "android"))]
     {
+        let _ = app;
         false
     }
 }
@@ -146,6 +151,7 @@ fn open_all_files_access_settings(app: tauri::AppHandle) -> Result<(), String> {
     }
     #[cfg(not(target_os = "android"))]
     {
+        let _ = app;
         Ok(())
     }
 }
@@ -222,6 +228,7 @@ fn get_primary_storage_path(app: tauri::AppHandle) -> Result<String, String> {
     }
     #[cfg(not(target_os = "android"))]
     {
+        let _ = app;
         Ok("/storage/emulated/0".to_string())
     }
 }
@@ -309,6 +316,10 @@ pub fn run() {
                             .map_err(|e| -> Box<dyn std::error::Error> { Box::new(e) })?;
                         app.manage(SystemUiAccess(handle));
                     }
+                    #[cfg(not(target_os = "android"))]
+                    {
+                        let _ = (app, api);
+                    }
                     Ok(())
                 })
                 .build(),
@@ -323,6 +334,10 @@ pub fn run() {
                             .map_err(|e| -> Box<dyn std::error::Error> { Box::new(e) })?;
                         app.manage(AllFilesAccess(handle));
                     }
+                    #[cfg(not(target_os = "android"))]
+                    {
+                        let _ = (app, api);
+                    }
                     Ok(())
                 })
                 .build(),
@@ -336,6 +351,10 @@ pub fn run() {
                             .register_android_plugin("com.tauri_app.reader", "VideoPlugin")
                             .map_err(|e| -> Box<dyn std::error::Error> { Box::new(e) })?;
                         app.manage(video::VideoAccess(handle));
+                    }
+                    #[cfg(not(target_os = "android"))]
+                    {
+                        let _ = (app, api);
                     }
                     Ok(())
                 })

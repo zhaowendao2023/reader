@@ -418,6 +418,7 @@ mod imp {
         }
 
         /// 诊断专用：创建实例时额外注入 mpv 选项（如 log-file）。
+        #[allow(dead_code)]
         pub fn create_diag(
             parent: HWND,
             x: i32,
@@ -451,8 +452,7 @@ mod imp {
                         // 泵线程需要消息队列；GetMessageW 会隐式创建。
                         // 先执行创建任务，再进入消息循环。
                         let parent = HWND(parent_raw as *mut _);
-                        let created =
-                            unsafe { create_objects(parent, x, y, width, height, extra) };
+                        let created = create_objects(parent, x, y, width, height, extra);
                         let objects = match created {
                             Ok(o) => {
                                 let arc = Arc::new(o);
@@ -571,18 +571,16 @@ mod imp {
             self.pump(move |o| o.load_paused(&path))?;
 
             let start = std::time::Instant::now();
-            let mut duration = 0.0;
-            loop {
+            let duration = loop {
                 let (has_video, dur) = self.pump(|o| Ok(o.video_ready()))?;
-                duration = dur;
-                if has_video && duration > 0.0 {
-                    break;
+                if has_video && dur > 0.0 {
+                    break dur;
                 }
                 if start.elapsed().as_secs_f64() >= 10.0 {
                     return Err("mpv: no decodable video stream (video-format never set)".to_string());
                 }
                 std::thread::sleep(Duration::from_millis(80));
-            }
+            };
 
             // 封面首帧快速路径：seek≈0 时第一帧已就绪，跳过 seek/settle。
             let first_frame = seek.is_some_and(|s| s <= 0.01);
@@ -1266,7 +1264,7 @@ pub async fn mpv_grab_frame(
             // the grab itself runs outside the lock so concurrent grabs don't
             // serialize on it (GRAB_POOL_SIZE == GRAB_CONCURRENCY guarantees
             // every in-flight grab gets a private slot).
-            let (slot, mut player) = {
+            let (slot, player) = {
                 let mut guard = pool
                     .lock()
                     .map_err(|_| "mpv grab pool lock poisoned".to_string())?;
