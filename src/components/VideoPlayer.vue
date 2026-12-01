@@ -809,11 +809,15 @@ onUnmounted(() => {
 
     <!-- 统一播放 HUD：进退、播放、倍速、亮度与音量 -->
     <transition name="hud">
-      <div v-if="playbackHud.visible" class="playback-hud" :class="'is-' + playbackHud.type">
-        <span class="hud-icon">
-          <Icon v-if="playbackHud.icon" :id="playbackHud.icon" :size="20" />
+      <div
+        v-if="playbackHud.visible"
+        class="playback-hud"
+        :class="['is-' + playbackHud.type, 'at-' + playbackHud.side]"
+      >
+        <span v-if="playbackHud.icon" class="hud-icon">
+          <Icon :id="playbackHud.icon" :size="playbackHud.type === 'transport' ? 34 : 20" />
         </span>
-        <div class="hud-text">
+        <div v-if="playbackHud.type !== 'transport'" class="hud-text">
           <span class="hud-primary">{{ playbackHud.primary }}</span>
           <span v-if="playbackHud.secondary" class="hud-secondary mono">{{ playbackHud.secondary }}</span>
         </div>
@@ -1582,49 +1586,62 @@ onUnmounted(() => {
   color: #ff8a8a;
 }
 
-/* ===== 统一播放 HUD（左上角胶囊） ===== */
+/* ===== 播放 HUD：无底框的轻量反馈层 =====
+   暂停/继续 → 舞台中央的大图标（文字冗余，只留图标）；快进/倍速/滑动预览 →
+   居中的图标 + 文字；亮度与音量 → 贴左右侧。任何形态都不画卡片底框：
+   播放页控制层是纯白线框，往视频上贴一块深色胶囊会抢画面。 */
 .playback-hud {
   position: absolute;
-  top: max(env(safe-area-inset-top, 0px), 10px);
+  top: 46%;
   left: 50%;
   z-index: 9;
-  transform: translateX(-50%);
+  transform: translate(-50%, -50%);
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto auto;
   align-items: center;
-  gap: 0 10px;
-  min-width: 200px;
-  max-width: min(340px, calc(100vw - 32px));
-  padding: 5px 12px 5px 5px;
-  border-radius: 30px;
-  background: rgba(28, 28, 30, 0.9);
-  backdrop-filter: blur(20px) saturate(1.2);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+  gap: 0 8px;
+  max-width: min(320px, calc(100vw - 48px));
   color: #fff;
+  text-shadow: 0 1px 12px rgba(0, 0, 0, 0.55);
   pointer-events: none;
 }
 
+/* side 只有三档：center / left / right。类型只决定尺寸，不再各写一套定位。 */
+.playback-hud.at-left,
+.playback-hud.at-right {
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.playback-hud.at-left {
+  left: max(env(safe-area-inset-left, 0px), 18px);
+  justify-items: start;
+}
+
+.playback-hud.at-right {
+  right: max(env(safe-area-inset-right, 0px), 18px);
+  left: auto;
+  justify-items: end;
+}
+
 .hud-icon {
-  width: 32px;
-  height: 32px;
   display: grid;
   place-items: center;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.1);
-  color: #fff;
+  /* 图标没有底框，用投影把白色线条从亮画面上拉出来 */
+  filter: drop-shadow(0 2px 10px rgba(0, 0, 0, 0.5));
 }
 
 .hud-text {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
 }
 
 .hud-primary {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
-  line-height: 1.35;
+  line-height: 1.4;
   color: #fff;
   white-space: nowrap;
   overflow: hidden;
@@ -1634,18 +1651,19 @@ onUnmounted(() => {
 .hud-secondary {
   font-size: 10px;
   letter-spacing: 0.04em;
-  color: var(--p-text-2);
+  color: rgba(255, 255, 255, 0.72);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
 .hud-track {
   grid-column: 1 / -1;
-  display: block;
+  justify-self: center;
+  width: 96px;
   height: 3px;
-  margin: 4px 4px 2px;
+  margin-top: 6px;
   border-radius: 2px;
-  background: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.22);
   overflow: hidden;
 
   i {
@@ -1657,15 +1675,23 @@ onUnmounted(() => {
   }
 }
 
+.playback-hud.at-left .hud-track {
+  justify-self: start;
+}
+
+.playback-hud.at-right .hud-track {
+  justify-self: end;
+}
+
+/* 只淡入淡出：位移已经由各档的 transform 占用，再叠 translate 会和定位打架 */
 .hud-enter-active,
 .hud-leave-active {
-  transition: opacity 0.22s var(--ease-out), transform 0.22s var(--ease-out);
+  transition: opacity 0.22s var(--ease-out);
 }
 
 .hud-enter-from,
 .hud-leave-to {
   opacity: 0;
-  transform: translateX(-50%) translateY(-8px) scale(0.92);
 }
 
 .fade-enter-active,
