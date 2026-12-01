@@ -266,7 +266,7 @@ const endPressSpeed = () => {
   if (!pressSpeed.active) return;
   const restore = pressSpeed.restore;
   pressSpeed.active = false;
-  showPlaybackHud({ type: "speed", primary: `恢复 ${restore}×` });
+  hidePlaybackHud();
   invokeSpeed(restore)
     .then((actual) => (playbackSpeed.value = actual))
     .catch((e) => (error.value = String(e)));
