@@ -9,15 +9,16 @@ import { canonKey, itemId } from "./itemKey";
 // 后端 ItemRow 只有 pathKey；页面节点用 path/key。三者按优先级归一。
 const pathOf = (item) => item.path || item.pathKey || item.key || "";
 
-const backQuery = ({ back, q } = {}) => ({
+const backQuery = ({ back, q, scope } = {}) => ({
   ...(back ? { back } : {}),
   ...(q ? { q } : {}),
+  ...(scope ? { scope } : {}),
 });
 
 const navTo = (path, query) => router.push({ path, query });
 
 // 漫画 / 电子书 → 阅读器
-export const openComic = async (item, { back, q, from } = {}) => {
+export const openComic = async (item, { back, q, scope, from } = {}) => {
   const key = canonKey(pathOf(item));
   const id = await itemId(key);
   return navTo(`/reading/${id}`, {
@@ -25,12 +26,12 @@ export const openComic = async (item, { back, q, from } = {}) => {
     name: item.name,
     ext: item.ext || "",
     ...(from ? { from } : {}),
-    ...backQuery({ back, q }),
+    ...backQuery({ back, q, scope }),
   });
 };
 
 // 视频 → 播放页。playlist=true 时播放页按 dir 构建列表。
-export const openVideo = async (item, { dir, playlist = false, back, q } = {}) => {
+export const openVideo = async (item, { dir, playlist = false, back, q, scope } = {}) => {
   const key = canonKey(pathOf(item));
   const id = await itemId(key);
   return navTo(`/video/${id}`, {
@@ -38,14 +39,14 @@ export const openVideo = async (item, { dir, playlist = false, back, q } = {}) =
     path: pathOf(item),
     name: item.name,
     ...(playlist ? { playlist: "1" } : {}),
-    ...backQuery({ back, q }),
+    ...backQuery({ back, q, scope }),
   });
 };
 
 // 图片 → 看图器。图包/系列目录用 dir + path 列出并定位。
 // 单张图片可与所在目录一起传：扫描结果里的文件条目没有 kind，只能靠调用方的 dir
 // 告诉看图器「目录上下文在这里」，否则会把图片文件本身当成目录去 readDir。
-export const openImage = async (item, { dir, back, q } = {}) => {
+export const openImage = async (item, { dir, back, q, scope } = {}) => {
   const key = canonKey(pathOf(item));
   const id = await itemId(key);
   const p = pathOf(item);
@@ -54,18 +55,18 @@ export const openImage = async (item, { dir, back, q } = {}) => {
     path: p,
     ...(contextDir ? { dir: contextDir } : {}),
     name: item.name,
-    ...backQuery({ back, q }),
+    ...backQuery({ back, q, scope }),
   });
 };
 
 // 图集 / 系列目录 → 聚合页
-export const openMediaPack = async (item, { dir, back, q } = {}) => {
+export const openMediaPack = async (item, { dir, back, q, scope } = {}) => {
   const key = canonKey(pathOf(item));
   const id = await itemId(key);
   return navTo(`/media-pack/${id}`, {
     dir: dir || pathOf(item),
     name: item.name,
-    ...backQuery({ back, q }),
+    ...backQuery({ back, q, scope }),
   });
 };
 
