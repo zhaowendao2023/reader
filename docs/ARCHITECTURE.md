@@ -16,8 +16,8 @@
 | 位置 | 职责 |
 |---|---|
 | `src/main.js` | 应用入口；Android 返回键路由栈逻辑 |
-| `src/router/index.js` | 路由表 |
-| `src/components/` | 视图与交互：`LayOut`（外壳/导航）、`Home`（全量聚合）、`Display`（收藏分组）、`FileBrowser`、`SearchPage`、`TagBrowse`、`Settings`、`ComicReading`/`EpubReading`/`MobiReading`、`VideoPlayer`、`MediaViewer`、`MediaPack`；`BookCover`/`MediaCover` 是列表页共用的封面卡 |
+| `src/router/index.js` | 路由表；外壳页面的导航项由路由 `meta.nav` 生成，`LayOut` 只负责外壳与 `RouterView` |
+| `src/components/` | 视图与交互：`LayOut`（外壳/导航）、`Home`（全量聚合）、`Display`（收藏分组）、`FileBrowser`、`SearchPage`、`TagBrowse`、`Settings`、`ComicReading`/`EpubReading`/`MobiReading`、`VideoPlayer`、`MediaViewer`、`MediaPack`；`BookCover`/`MediaCover` 是封面卡，`CoverCell` 是列表页共用的封面单元格（内含封面卡 + 名称）；页面的 scoped 样式与本页同名外置（`Home.scss`、`Display.scss`、`MediaViewer.scss`、`VideoPlayer.scss`、`TagBrowse.css`），SFC 只保留模板与逻辑 |
 | `src/js/` | 格式解析：`read.js`（打开入口）、`comic-book.js`、`epub.js`、`mobi.js`；`vendor/fflate.js` 供 MOBI 解压 |
 | `src/utils/` | 数据与性能：`itemKey.js`（路径 key 与 `items.id` 的唯一入口）、`libraryView.js`（`ItemRow` → 卡片节点/排序）、`open.js`（打开条目的路由入口）、`itemMenu.js`（右键/长按菜单）、`bookData.js`（书籍/封面对外入口）、`coverCache.js`（封面内存+磁盘缓存与批量读取）、`coverExtract.js`（按媒体类型提取封面）、`videoSession.js`（视频播放会话：命令/轮询/续播/音量倍速）、`mediaScan.js`（扫描 + 索引 + `scanAndSyncFavorite`）、`progress.js`、`itemActions.js` |
 | `src/store/` | Pinia：`loadBooks`（书库/收藏夹/主题）、`settings`（偏好）、`tags`、`browserCache`（目录/封面/滚动缓存） |

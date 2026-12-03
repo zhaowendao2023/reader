@@ -3,8 +3,7 @@ import { useUI } from "../store/ui";
 import { useSettings } from "../store/settings";
 import { covers, scrollMemory } from "../store/browserCache";
 import Icon from "./Icon.vue";
-import MediaCover from "./MediaCover.vue";
-import BookCover from "./BookCover.vue";
+import CoverCell from "./CoverCell.vue";
 import { openSearchItem } from "../utils/open";
 import { useLazyCovers } from "../utils/lazyCovers";
 import { createScrollRestorer } from "../utils/scrollAnchor";
@@ -183,64 +182,44 @@ onUnmounted(() => {
         漫画 · {{ searchComics.length }}
       </div>
       <ul class="book-grid">
-        <li
+        <CoverCell
           v-for="(book, i) in searchComics"
           :key="book.key"
-          class="book-cell"
+          :item="book"
+          :src="covers[book.key]"
+          :folder="book.folder"
+          :meta="settings.showSource"
+          :index="i"
           :class="{ reveal: entranceActive('search') }"
           :style="entranceActive('search') ? { animationDelay: `${Math.min(i * 36, 500)}ms` } : undefined"
           @click="openItem(book)"
         >
-          <BookCover
-            :src="covers[book.key]"
-            :ext="book.ext"
-            :folder="book.folder"
-            :meta="settings.showSource"
-            :data-key="book.key"
-            data-kind="comic"
-          />
-          <div class="book-name">
-            <n-ellipsis :tooltip="false">{{ book.name }}</n-ellipsis>
-          </div>
           <div v-if="book.tags?.length" class="book-tags">
             <span v-for="t in book.tags" :key="t" class="hit-tag" :style="tagChipStyle(t)">#{{ t }}</span>
           </div>
-        </li>
+        </CoverCell>
       </ul>
 
       <div v-if="searchPacks.length" class="search-section-title mono">
         目录 · {{ searchPacks.length }}
       </div>
       <ul class="book-grid">
-        <li
+        <CoverCell
           v-for="(item, i) in searchPacks"
           :key="item.key"
-          class="book-cell"
+          :item="item"
+          :src="covers[item.key]"
+          :folder="item.folder"
+          :meta="settings.showSource"
+          :index="i"
           :class="{ reveal: entranceActive('search') }"
           :style="entranceActive('search') ? { animationDelay: `${Math.min(i * 36, 500)}ms` } : undefined"
           @click="openItem(item)"
         >
-          <MediaCover
-            :kind="item.kind"
-            :ext="item.ext"
-            :count="item.count"
-            :child-count="item.childCount"
-            :video-count="item.videoCount"
-            :image-count="item.imageCount"
-            :index="i"
-            :folder="item.folder"
-            :src="covers[item.key]"
-            :meta="settings.showSource"
-            :data-key="item.key"
-            :data-kind="item.kind"
-          />
-          <div class="book-name">
-            <n-ellipsis :tooltip="false">{{ item.name }}</n-ellipsis>
-          </div>
           <div v-if="item.tags?.length" class="book-tags">
             <span v-for="t in item.tags" :key="t" class="hit-tag" :style="tagChipStyle(t)">#{{ t }}</span>
           </div>
-        </li>
+        </CoverCell>
       </ul>
 
       <template v-for="(group, g) in searchFileGroups" :key="group.parentPath">
@@ -400,29 +379,6 @@ onUnmounted(() => {
   padding: 0;
 }
 
-.book-cell {
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-  /* 屏外卡片跳过布局/绘制：封面数量多时避免快速滚动整屏 reflow/白屏 */
-  content-visibility: auto;
-  contain-intrinsic-size: auto 300px;
-}
-
-.book-name {
-  font-size: 12.5px;
-  color: var(--text-2);
-  line-height: 1.35;
-  text-align: center;
-  padding: 0 2px;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
 /* 骨架屏 */
 .grid-loading {
   position: relative;
@@ -566,15 +522,11 @@ onUnmounted(() => {
   }
 }
 
-/* 手机宽度：卡片网格流式列数（≥3 列，随宽度自动算），卡片变小、默认隐藏名字 */
+/* 手机宽度：卡片网格流式列数（≥3 列，随宽度自动算），卡片自动变小 */
 @media (max-width: 480px) {
   .book-grid {
     grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
     gap: 14px 8px;
-  }
-
-  .book-name {
-    display: none;
   }
 }
 

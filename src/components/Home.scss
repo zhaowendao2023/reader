@@ -1,0 +1,823 @@
+.home-page {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+  padding: 108px clamp(22px, 4vw, 56px) 60px;
+  background:
+    radial-gradient(60% 45% at 85% -5%, var(--accent-soft), transparent 60%),
+    radial-gradient(45% 40% at -10% 30%, color-mix(in srgb, var(--accent-2) 8%, transparent), transparent 60%),
+    var(--bg-0);
+}
+
+/* 深色模式：去掉暖橙/荧光绿柔光，只保留全局暗角降亮度，避免焦黄滤镜感 */
+:global(.theme-dark) .home-page {
+  background: var(--bg-0);
+}
+
+/* 幽灵水印 */
+.home-page::before {
+  content: "阅";
+  position: absolute;
+  top: 40px;
+  right: 4vw;
+  z-index: 0;
+  font-family: var(--serif);
+  font-size: clamp(180px, 30vw, 420px);
+  font-weight: 900;
+  line-height: 1;
+  color: transparent;
+  -webkit-text-stroke: 1px color-mix(in srgb, var(--text-1) 7%, transparent);
+  pointer-events: none;
+  user-select: none;
+}
+
+/* 英雄区 */
+.shelf-hero {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  margin-bottom: 44px;
+
+  &.shelf-hero--inner {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 22px;
+  }
+}
+
+.hero-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hero-title {
+  font-family: var(--serif);
+  font-size: clamp(44px, 6.4vw, 84px);
+  font-weight: 900;
+  line-height: 0.98;
+  letter-spacing: 0.06em;
+  color: var(--text-1);
+  text-shadow: 0 2px 30px color-mix(in srgb, var(--text-1) 12%, transparent);
+}
+
+.hero-sub {
+  margin-top: 6px;
+  font-size: 13px;
+  letter-spacing: 0.34em;
+  color: var(--text-3);
+  text-transform: uppercase;
+  font-family: var(--mono);
+}
+
+.hero-meta {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-bottom: 8px;
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  color: var(--text-2);
+  white-space: nowrap;
+
+  i {
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: var(--accent);
+    display: inline-block;
+  }
+}
+
+/* 返回按钮 */
+.back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: 13px;
+  cursor: pointer;
+  backdrop-filter: blur(12px);
+  transition: all 0.25s var(--ease-out);
+
+  &:hover {
+    color: var(--accent);
+    border-color: var(--accent);
+    transform: translateX(-2px);
+  }
+}
+
+/* ===== 主界面双卡片 ===== */
+.hub-grid {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 30px;
+  padding: 0;
+}
+
+.hub-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  background: var(--bg-2);
+  overflow: hidden;
+  cursor: pointer;
+  text-align: left;
+  isolation: isolate;
+  transition: transform 0.5s var(--ease-spring), box-shadow 0.5s var(--ease-out), border-color 0.3s var(--ease-out);
+
+  &:hover {
+    transform: translateY(-8px);
+    border-color: var(--line-strong);
+    box-shadow: var(--shadow-2);
+  }
+
+  &:active {
+    transform: scale(0.985);
+  }
+}
+
+/* 色带舞台：漫画 = 朱砂橙，影视 = 靛蓝 */
+.hub-card--comic .hub-art {
+  background:
+    radial-gradient(130% 100% at 86% 6%, rgba(255, 255, 255, 0.28), transparent 52%),
+    linear-gradient(150deg, #b91f0e 0%, #e6391f 36%, #ff7a45 72%, #ffb45c 100%);
+}
+
+.hub-card--media .hub-art {
+  background:
+    radial-gradient(130% 100% at 86% 6%, rgba(255, 255, 255, 0.26), transparent 52%),
+    linear-gradient(150deg, #103a8c 0%, #1f6feb 36%, #5b8cff 72%, #93b4ff 100%);
+}
+
+.hub-art {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  isolation: isolate;
+
+  /* 噪点 + 斜向高光（纯 alpha，不叠加 blend，避免合成降帧） */
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    opacity: 0.12;
+  }
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    background:
+      linear-gradient(112deg, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0) 40%),
+      repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.045) 0 1px, transparent 1px 15px);
+  }
+}
+
+/* 幽灵字：漫 / 影 大号描边字，藏在色带右下 */
+.hub-art-glyph {
+  position: absolute;
+  z-index: 0;
+  right: -4%;
+  bottom: -26%;
+  font-family: var(--serif);
+  font-size: clamp(130px, 16vw, 210px);
+  font-weight: 900;
+  line-height: 1;
+  color: transparent;
+  -webkit-text-stroke: 1px rgba(255, 255, 255, 0.3);
+  user-select: none;
+  pointer-events: none;
+  transform: rotate(-7deg);
+}
+
+/* 编号索引：A — 01 / B — 02 */
+.hub-art-no {
+  position: absolute;
+  z-index: 2;
+  top: 16px;
+  left: 18px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10.5px;
+  letter-spacing: 0.22em;
+  color: rgba(255, 255, 255, 0.75);
+
+  &::after {
+    content: "";
+    width: 26px;
+    height: 1px;
+    background: currentColor;
+    opacity: 0.55;
+  }
+}
+
+/* 悬浮玻璃图标砖 */
+.hub-art-tile {
+  position: relative;
+  z-index: 2;
+  width: 78px;
+  height: 78px;
+  display: grid;
+  place-items: center;
+  border-radius: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: rgba(255, 255, 255, 0.13);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  animation: hubFloat 6.5s var(--ease-in-out) infinite;
+
+  .hub-ico {
+    color: #fff;
+    filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.34));
+    transition: transform 0.45s var(--ease-spring);
+  }
+}
+
+.hub-card:hover .hub-art-tile .hub-ico {
+  transform: translateY(-3px) scale(1.12);
+}
+
+.hub-art-line {
+  position: absolute;
+  z-index: 2;
+  bottom: 0;
+  left: 18px;
+  right: 18px;
+  height: 1px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.7), transparent);
+}
+
+/* ===== 卡片正文 ===== */
+.hub-body {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 22px 24px 20px;
+}
+
+.hub-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 10px;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  color: var(--text-3);
+
+  i {
+    width: 24px;
+    height: 1px;
+    background: var(--accent);
+  }
+}
+
+.hub-name {
+  font-family: var(--serif);
+  font-size: clamp(27px, 2.8vw, 36px);
+  font-weight: 900;
+  line-height: 1.04;
+  letter-spacing: 0.1em;
+  color: var(--text-1);
+}
+
+.hub-desc {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-3);
+  max-width: 30em;
+}
+
+.hub-foot {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.hub-stats {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+  color: var(--text-3);
+  flex-wrap: wrap;
+  min-width: 0;
+
+  i {
+    width: 3px;
+    height: 3px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    background: var(--accent);
+    align-self: center;
+  }
+
+  .hub-num {
+    font-size: 21px;
+    font-weight: 700;
+    color: var(--text-1);
+    transition: color 0.3s;
+  }
+
+  .hub-stat-label {
+    margin-right: 3px;
+  }
+}
+
+.hub-card:hover .hub-num {
+  color: var(--accent);
+}
+
+/* 圆形进入按钮 */
+.hub-go {
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  color: var(--text-2);
+  transition: background 0.35s var(--ease-out), color 0.35s var(--ease-out), border-color 0.35s var(--ease-out), transform 0.4s var(--ease-spring), box-shadow 0.35s var(--ease-out);
+}
+
+.hub-card:hover .hub-go {
+  background: var(--accent-grad);
+  border-color: transparent;
+  color: #fff;
+  transform: translateX(4px) rotate(-45deg);
+  box-shadow: var(--glow);
+}
+
+/* 图标砖悬浮动效 */
+@keyframes hubFloat {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-2deg);
+  }
+  50% {
+    transform: translateY(-9px) rotate(2deg);
+  }
+}
+
+/* ===== 按收藏夹分组的媒体作品 ===== */
+.media-grouped {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 46px;
+}
+
+.media-group {
+  &.is-compact {
+    .book-grid {
+      grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+    }
+  }
+}
+
+.media-group-head {
+  display: flex;
+  align-items: center;
+  margin-bottom: 20px;
+}
+
+.media-group-folder {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  height: 42px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: 13px;
+  cursor: pointer;
+  backdrop-filter: blur(12px);
+  transition: color 0.25s var(--ease-out), border-color 0.25s var(--ease-out), transform 0.25s var(--ease-out);
+
+  &:hover {
+    color: var(--accent);
+    border-color: var(--accent);
+    transform: translateY(-2px);
+  }
+}
+
+.media-group-name {
+  font-weight: 600;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.media-group-count {
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  color: var(--text-3);
+}
+
+/* ===== 书籍网格 ===== */
+.book-grid {
+  position: relative;
+  z-index: 1;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 30px 18px;
+  padding: 0;
+}
+
+/* 夜间模式只保留一层界面级暗角，避免为每张封面单独绘制阴影。 */
+:global(.theme-dark) .home-page {
+  box-shadow: inset 0 0 52px rgba(0, 0, 0, 0.3);
+}
+
+/* 骨架屏 */
+.grid-loading {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 30px 18px;
+}
+
+.cover-skeleton {
+  aspect-ratio: 1 / 1.414;
+  border-radius: 10px;
+  background: linear-gradient(100deg, var(--bg-2) 40%, color-mix(in srgb, var(--bg-2) 40%, var(--text-1) 8%) 50%, var(--bg-2) 60%);
+  background-size: 200% 100%;
+  animation: shimmer 1.6s infinite linear;
+}
+
+/* 空状态 */
+.empty-state {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 40vh;
+  color: var(--text-3);
+  text-align: center;
+
+  .empty-title {
+    font-size: 17px;
+    font-weight: 600;
+    color: var(--text-2);
+    margin-top: 6px;
+  }
+
+  .empty-sub {
+    font-size: 13px;
+    max-width: 380px;
+    line-height: 1.7;
+  }
+}
+
+.empty-cta {
+  margin-top: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 42px;
+  padding: 0 22px;
+  border: none;
+  border-radius: 999px;
+  background: var(--accent-grad);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: var(--glow);
+  transition: transform 0.3s var(--ease-spring);
+
+  &:hover {
+    transform: translateY(-2px) scale(1.03);
+  }
+}
+
+/* ===== 横屏 / 矮视口：压缩 hero + 卡片改横向，保证一屏展示完毕 =====
+   覆盖横屏平板（1152×720）与桌面矮窗口（1080×720）：垂直大卡 + 大标题
+   会撑到 ~800px 高被迫滚动；这里把色带挪到左侧、收紧留白，整页 ~540px。 */
+@media (min-width: 900px) and (max-height: 840px) {
+  .home-page {
+    padding-top: 96px;
+    padding-bottom: 40px;
+  }
+
+  .shelf-hero {
+    margin-bottom: 22px;
+  }
+
+  .hero-title {
+    font-size: clamp(36px, 3.6vw, 48px);
+  }
+
+  .hub-grid {
+    gap: 18px;
+  }
+
+  .hub-card {
+    flex-direction: row;
+    align-items: stretch;
+    border-radius: 18px;
+    min-height: 0;
+  }
+
+  .hub-art {
+    aspect-ratio: auto;
+    flex: 0 0 38%;
+    min-height: 0;
+  }
+
+  .hub-art-no {
+    top: 12px;
+    left: 14px;
+  }
+
+  .hub-art-glyph {
+    font-size: clamp(90px, 9vw, 150px);
+  }
+
+  .hub-art-tile {
+    width: 60px;
+    height: 60px;
+    border-radius: 18px;
+  }
+
+  .hub-body {
+    padding: 16px 18px 14px;
+    gap: 7px;
+  }
+
+  .hub-name {
+    font-size: clamp(24px, 2.2vw, 30px);
+  }
+
+  .hub-desc {
+    font-size: 12px;
+  }
+
+  .hub-foot {
+    padding-top: 10px;
+  }
+
+  .hub-stats .hub-num {
+    font-size: 18px;
+  }
+
+  .hub-go {
+    width: 34px;
+    height: 34px;
+  }
+}
+
+/* ===== 竖屏 / 窄屏：双卡片改为纵向堆叠的横向编辑面板 =====
+   桌面 auto-fit 的细长列在竖屏下会挤成 130px 窄卡，形状惨不忍睹；
+   这里改成一列通栏，色带在左、正文在右，手机上再转回上下结构。 */
+@media (max-width: 900px) {
+  /* 书/漫画网格保持多列紧凑排布 */
+  .book-grid {
+    grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  }
+
+  /* 影像图集的分组网格默认 170px，手机上会顶成两列大卡（比书架大一倍），
+     窄屏跟随书架尺寸，保持两种网格观感一致 */
+  .media-group.is-compact .book-grid {
+    grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  }
+
+  /* 主界面入口卡片：全宽堆叠 */
+  .hub-grid {
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+
+  .shelf-hero {
+    margin-bottom: 30px;
+  }
+
+  .hero-title {
+    font-size: clamp(38px, 8vw, 54px);
+  }
+
+  .hub-card {
+    flex-direction: row;
+    align-items: stretch;
+    border-radius: 20px;
+    min-height: 200px;
+  }
+
+  .hub-art {
+    aspect-ratio: auto;
+    flex: 0 0 42%;
+    min-height: 200px;
+  }
+
+  .hub-art-glyph {
+    font-size: clamp(110px, 24vw, 190px);
+  }
+
+  .hub-body {
+    padding: 20px 22px 18px;
+    gap: 9px;
+  }
+
+  .hub-name {
+    font-size: clamp(28px, 6.4vw, 40px);
+  }
+
+  /* 手机窄屏：保持紧凑横向入口，避免两张入口退化成占据半屏的大卡。 */
+  @media (max-width: 560px) {
+    .home-page {
+      padding: 84px 14px 104px;
+    }
+
+    .shelf-hero {
+      margin-bottom: 18px;
+    }
+
+    .hero-title {
+      font-size: clamp(34px, 10vw, 42px);
+    }
+
+    .hero-sub {
+      margin-top: 1px;
+      font-size: 10px;
+      letter-spacing: 0.2em;
+    }
+
+    .hub-grid {
+      gap: 12px;
+    }
+
+    .hub-card {
+      flex-direction: row;
+      min-height: 132px;
+      border-radius: 16px;
+    }
+
+    .hub-art {
+      flex: 0 0 36%;
+      width: auto;
+      aspect-ratio: auto;
+      min-height: 132px;
+    }
+
+    .hub-art-no {
+      top: 10px;
+      left: 11px;
+      gap: 5px;
+      font-size: 8px;
+
+      &::after {
+        width: 16px;
+      }
+    }
+
+    .hub-art-glyph {
+      right: -10%;
+      bottom: -18%;
+      font-size: clamp(82px, 25vw, 112px);
+    }
+
+    .hub-art-tile {
+      width: 50px;
+      height: 50px;
+      border-radius: 15px;
+
+      .hub-ico {
+        width: 26px !important;
+        height: 26px !important;
+      }
+    }
+
+    .hub-art-line {
+      left: 11px;
+      right: 11px;
+    }
+
+    .hub-body {
+      padding: 14px 15px 12px;
+      gap: 5px;
+    }
+
+    .hub-kicker {
+      font-size: 8px;
+      letter-spacing: 0.2em;
+
+      i {
+        width: 14px;
+      }
+    }
+
+    .hub-name {
+      font-size: clamp(23px, 6.8vw, 28px);
+    }
+
+    .hub-desc {
+      display: none;
+    }
+
+    .hub-foot {
+      gap: 8px;
+      padding-top: 7px;
+    }
+
+    .hub-stats {
+      gap: 5px;
+      font-size: 9px;
+
+      .hub-num {
+        font-size: 17px;
+      }
+    }
+
+    .hub-go {
+      width: 32px;
+      height: 32px;
+    }
+  }
+}
+
+/* 手机宽度（正常手机约 360-430px）：卡片网格流式列数（≥3 列，随宽度自动算），
+   卡片自动变小 */
+@media (max-width: 480px) {
+  .book-grid {
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+    gap: 14px 8px;
+  }
+
+  .media-group.is-compact .book-grid {
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+    gap: 14px 8px;
+  }
+}
+
+/* ===== 触屏（hover:none）：删除无 hover 语义的悬浮/位移动画 =====
+   触屏没有「悬停」状态，这些位移只会在按下瞬间抖动、长按时把卡片
+   钉在浮起态，并与滚动恢复的锚点校正重叠。:hover 的颜色/描边反馈
+   保留（瞬时无害），:active 按压与骨架屏加载指示不动。 */
+@media (hover: none) {
+  .hub-card:hover {
+    transform: none;
+  }
+
+  .hub-card:hover .hub-go {
+    transform: none;
+  }
+
+  .hub-card:hover .hub-art-tile .hub-ico,
+  .hub-card:hover .hub-num {
+    transform: none;
+  }
+
+  .hub-art-tile {
+    animation: none;
+  }
+
+  .media-group-folder:hover,
+  .back-btn:hover,
+  .empty-cta:hover {
+    transform: none;
+  }
+}

@@ -4,7 +4,7 @@
     <aside class="nav-rail">
       <div class="rail-inner">
         <div class="brand">
-          <button class="brand-mark" title="返回主界面" @click="handleMenuSelect('home')">
+          <button class="brand-mark" title="返回主界面" @click="go('Home')">
             <Icon id="book-open" :size="20" :stroke-width="2" />
           </button>
           <div class="brand-name" :class="{ hidden: collapsed }">
@@ -16,10 +16,10 @@
         <nav class="nav-list">
           <button
             v-for="item in mainNavItems"
-            :key="item.key"
+            :key="item.name"
             class="nav-item"
-            :class="{ active: menuValue === item.key }"
-            @click="handleMenuSelect(item.key)"
+            :class="{ active: menuValue === item.name }"
+            @click="go(item.name)"
           >
             <span class="nav-ico"><Icon :id="item.icon" :size="19" /></span>
             <span class="nav-label" :class="{ hidden: collapsed }">{{ item.label }}</span>
@@ -34,9 +34,9 @@
           </button>
           <button
             class="nav-item"
-            :class="{ active: menuValue === 'settings' }"
+            :class="{ active: menuValue === footNavItem.name }"
             title="设置"
-            @click="handleMenuSelect('settings')"
+            @click="go(footNavItem.name)"
           >
             <span class="nav-ico"><Icon id="settings" :size="19" /></span>
             <span class="nav-label" :class="{ hidden: collapsed }">设置</span>
@@ -53,24 +53,11 @@
     <main class="main-area">
       <Header />
       <div class="view-stage">
-        <keep-alive>
-          <Home v-if="route.path === '/'" />
-        </keep-alive>
-        <keep-alive>
-          <Display v-if="route.path === '/shelf'" />
-        </keep-alive>
-        <keep-alive>
-          <FileBrowser v-if="route.path === '/browse'" />
-        </keep-alive>
-        <keep-alive>
-          <SearchPage v-if="route.path === '/search'" />
-        </keep-alive>
-        <keep-alive>
-          <TagBrowse v-if="route.path === '/tags'" />
-        </keep-alive>
-        <keep-alive>
-          <Settings v-if="route.path === '/settings'" />
-        </keep-alive>
+        <RouterView v-slot="{ Component }">
+          <keep-alive>
+            <component :is="Component" />
+          </keep-alive>
+        </RouterView>
       </div>
     </main>
 
@@ -78,10 +65,10 @@
     <nav class="mobile-tabbar" aria-label="主导航">
       <button
         v-for="item in navItems"
-        :key="item.key"
+        :key="item.name"
         class="tab-item"
-        :class="{ active: menuValue === item.key }"
-        @click="handleMenuSelect(item.key)"
+        :class="{ active: menuValue === item.name }"
+        @click="go(item.name)"
       >
         <span class="tab-ico"><Icon :id="item.icon" :size="20" /></span>
         <span class="tab-label">{{ item.label }}</span>
@@ -92,12 +79,7 @@
 <script setup>
 defineOptions({ name: "LayOut" });
 import Icon from "./Icon.vue";
-import Home from "./Home.vue";
-import Display from "./Display.vue";
-import FileBrowser from "./FileBrowser.vue";
-import SearchPage from "./SearchPage.vue";
-import TagBrowse from "./TagBrowse.vue";
-import Settings from "./Settings.vue";
+import { navItems } from "../router/index";
 import { useUI } from "../store/ui";
 import { useBooks } from "../store/loadBooks";
 import { useSettings } from "../store/settings";
@@ -112,38 +94,14 @@ const collapsed = computed(() => settings.siderCollapsed);
 
 const themeIcon = computed(() => (booksStore.theme ? "sun" : "moon"));
 
-const navItems = [
-  { label: "主界面", key: "home", icon: "home", index: "01" },
-  { label: "收藏", key: "shelf", icon: "star", index: "02" },
-  { label: "文件夹预览", key: "browse", icon: "folder", index: "03" },
-  { label: "标签", key: "tags", icon: "tag", index: "04" },
-  { label: "设置", key: "settings", icon: "settings", index: "05" },
-];
+// 桌面侧栏只列主页面；foot 的一项（设置）放在 nav-foot，移动端底部栏列全部。
+const mainNavItems = computed(() => navItems.filter((item) => !item.foot));
+const footNavItem = navItems.find((item) => item.foot);
+const menuValue = computed(() => route.name || "");
 
-// 桌面侧栏顶部只放三个主页面；设置挪到 nav-foot（底部），移动端底部栏仍含全部四项
-const mainNavItems = computed(() => navItems.filter((i) => i.key !== "settings"));
-
-const menuValue = computed(() => {
-  if (route.path === "/shelf") return "shelf";
-  if (route.path === "/browse") return "browse";
-  if (route.path === "/tags") return "tags";
-  if (route.path === "/settings") return "settings";
-  return "home";
-});
-
-const handleMenuSelect = (key) => {
-  const target =
-    key === "home"
-      ? "/"
-      : key === "shelf"
-        ? "/shelf"
-        : key === "browse"
-          ? "/browse"
-          : key === "tags"
-            ? "/tags"
-            : "/settings";
+const go = (name) => {
   // 已在该路由也触发一次 reset，让视图直接回到本栏目的主界面
-  if (route.path !== target) router.push(target);
+  if (route.name !== name) router.push({ name });
   ui.resetView();
 };
 </script>

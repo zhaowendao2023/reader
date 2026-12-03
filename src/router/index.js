@@ -1,64 +1,79 @@
-import { createRouter, createWebHashHistory } from 'vue-router'
+import { createRouter, createWebHashHistory } from "vue-router";
 
-// 定义路由规则
+// 外壳内的顶层页面：导航项由 meta.nav 生成，新增页面只改这一处。
+const shellChildren = [
+  {
+    path: "",
+    name: "Home",
+    component: () => import("@/components/Home.vue"),
+    meta: { nav: { label: "主界面", icon: "home", index: "01" } },
+  },
+  {
+    path: "shelf",
+    name: "Shelf",
+    component: () => import("@/components/Display.vue"),
+    meta: { nav: { label: "收藏", icon: "star", index: "02" } },
+  },
+  {
+    path: "browse",
+    name: "Browse",
+    component: () => import("@/components/FileBrowser.vue"),
+    meta: { nav: { label: "文件夹预览", icon: "folder", index: "03" } },
+  },
+  {
+    path: "search",
+    name: "Search",
+    component: () => import("@/components/SearchPage.vue"),
+  },
+  {
+    path: "tags",
+    name: "Tags",
+    component: () => import("@/components/TagBrowse.vue"),
+    meta: { nav: { label: "标签", icon: "tag", index: "04" } },
+  },
+  {
+    path: "settings",
+    name: "Settings",
+    component: () => import("@/components/Settings.vue"),
+    meta: { nav: { label: "设置", icon: "settings", index: "05", foot: true } },
+  },
+];
+
 const routes = [
   {
-    path: '/',          // 主界面（全量聚合中心）
-    name: 'Home',
-    component: () => import('@/components/LayOut.vue') // 封面组件
+    path: "/",
+    component: () => import("@/components/LayOut.vue"),
+    children: shellChildren,
   },
   {
-    path: '/shelf',         // 收藏（分门别类的书架）
-    name: 'Shelf',
-    component: () => import('@/components/LayOut.vue')
+    path: "/reading/:id",
+    name: "Reading",
+    component: () => import("@/components/Reading.vue"),
   },
   {
-    path: '/browse',         // 文件夹预览（资源管理器）
-    name: 'Browse',
-    component: () => import('@/components/LayOut.vue')
+    path: "/video/:id",
+    name: "VideoPlayer",
+    component: () => import("@/components/VideoPlayer.vue"),
   },
   {
-    path: '/search',         // 搜索结果独立页
-    name: 'Search',
-    component: () => import('@/components/LayOut.vue')
+    path: "/media/:id",
+    name: "MediaViewer",
+    component: () => import("@/components/MediaViewer.vue"),
   },
   {
-    path: '/tags',           // 按标签浏览
-    name: 'Tags',
-    component: () => import('@/components/LayOut.vue')
+    path: "/media-pack/:id",
+    name: "MediaPack",
+    component: () => import("@/components/MediaPack.vue"),
   },
-  {
-    path: '/settings',       // 设置页
-    name: 'Settings',
-    component: () => import('@/components/LayOut.vue')
-  },
-  {
-    path: '/reading/:id',    // 阅读页路径
-    name: 'Reading',
-    component: () => import('@/components/Reading.vue') // 阅读组件
-  },
-  {
-    path: '/video/:id',
-    name: 'VideoPlayer',
-    component: () => import('@/components/VideoPlayer.vue')
-  },
-  {
-    path: '/media/:id',
-    name: 'MediaViewer',
-    component: () => import('@/components/MediaViewer.vue')
-  },
-  {
-    path: '/media-pack/:id',
-    name: 'MediaPack',
-    component: () => import('@/components/MediaPack.vue')
-  }
-]
+];
 
-// 创建路由实例
-// const base = typeof process !== 'undefined' ? process.env.BASE_URL : '/'
+export const navItems = shellChildren
+  .filter((r) => r.meta?.nav)
+  .map(({ name, meta: { nav } }) => ({ name, ...nav }));
+
 const router = createRouter({
   history: createWebHashHistory(),
-  routes
-})
+  routes,
+});
 
-export default router
+export default router;
