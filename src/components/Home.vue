@@ -27,14 +27,6 @@ const { copyPath, revealPath, requestDelete, editTags } = useItemActions();
 
 // 聚合类型：hub = 双卡片主界面；comics = 全量漫画；media = 影视图集
 const mode = ref("hub");
-// 顶栏「最近」要按当前视图收窄范围，状态必须能被其它组件读到。
-watch(
-  mode,
-  (value) => {
-    ui.homeMode = value;
-  },
-  { immediate: true }
-);
 const pageRef = ref(null);
 const homeScrollKey = () => `home:${mode.value}`;
 const homeScroll = createScrollRestorer({

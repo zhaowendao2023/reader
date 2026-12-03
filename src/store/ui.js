@@ -3,8 +3,6 @@ import { invoke } from "@tauri-apps/api/core";
 export const useUI = defineStore('ui', {
   state: () => ({
     navReset: 0,
-    // 主界面当前视图（hub/comics/media）。顶栏「最近」按它收窄范围。
-    homeMode: "hub",
     // 顶部搜索：查询词、命中行（ItemRow）、命中的单个视频/图片的父目录行
     searchQuery: '',
     searchItems: [],

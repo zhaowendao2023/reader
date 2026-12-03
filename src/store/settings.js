@@ -19,8 +19,6 @@ export const useSettings = defineStore("settings", {
     siderCollapsed: true,
     // 漫画阅读时是否显示解析耗时小窗（timing-overlay）。默认开，保留现有行为。
     showParseTiming: true,
-    // 最近页的展示形态：'wall' 封面墙 / 'list' 列表
-    recentView: "wall",
     // 视频快进/快退的统一步长（键盘、双击共用）。
     videoSeekSeconds: 15,
     // 视频固定倍速，全局记忆；长按临时倍速不会修改它。
@@ -49,9 +47,6 @@ export const useSettings = defineStore("settings", {
           if (typeof prefs.showParseTiming === "boolean") {
             this.showParseTiming = prefs.showParseTiming;
           }
-          if (prefs.recentView === "wall" || prefs.recentView === "list") {
-            this.recentView = prefs.recentView;
-          }
           if (VIDEO_SEEK_SECONDS.includes(prefs.videoSeekSeconds)) {
             this.videoSeekSeconds = prefs.videoSeekSeconds;
           }
@@ -73,7 +68,6 @@ export const useSettings = defineStore("settings", {
           showSource: this.showSource,
           siderCollapsed: this.siderCollapsed,
           showParseTiming: this.showParseTiming,
-          recentView: this.recentView,
           videoSeekSeconds: this.videoSeekSeconds,
           videoPlaybackSpeed: this.videoPlaybackSpeed,
         });
@@ -97,11 +91,6 @@ export const useSettings = defineStore("settings", {
     },
     setShowParseTiming(v) {
       this.showParseTiming = !!v;
-      this.persist();
-    },
-    setRecentView(v) {
-      if (v !== "wall" && v !== "list") return;
-      this.recentView = v;
       this.persist();
     },
     setVideoSeekSeconds(v) {

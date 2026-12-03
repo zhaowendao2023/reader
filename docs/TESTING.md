@@ -19,9 +19,9 @@ pnpm fmt:rust      # cargo fmt --check
 pnpm test:js       # vitest run，用例在 tests/unit/
 ```
 
-只测不依赖浏览器与 Tauri 的纯函数：`media` 的格式判定与图片尺寸头解析、`tagColor`、`tagKind`、`libraryView`、`recent`（最近记录合并/文案）、`itemKey`。新增这类工具时同步补用例；需要 DOM 或 IPC 的逻辑留给端到端。
+只测不依赖浏览器与 Tauri 的纯函数：`media` 的格式判定与图片尺寸头解析、`tagColor`、`tagKind`、`libraryView`、`itemKey`。新增这类工具时同步补用例；需要 DOM 或 IPC 的逻辑留给端到端。
 
-## 3. 浏览器端到端（Playwright，约 50 秒）
+## 3. 浏览器端到端（Playwright，约 40 秒）
 
 ```powershell
 pnpm e2e                            # 全部用例

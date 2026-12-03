@@ -71,11 +71,6 @@ export const setProgress = async (bookId, page) => {
   scheduleWrite();
 };
 
-// 最近记录只需要全量进度，不区分类型；一次加载后走模块缓存。
-export const getProgressMap = async () => {
-  return loadProgress();
-};
-
 export const getVideoProgressEntry = async (itemId) => {
   const map = await loadProgress();
   const entry = map[itemId];

@@ -27,13 +27,10 @@ const quit = async () => {
   try {
     const from = route.query.from;
     const back = route.query.back;
-    const scope = route.query.scope;
     if (back === "search") {
       // 从搜索结果打开：回搜索页并带原关键词，让 SearchPage 重新渲染结果并恢复位置
       const q = route.query.q;
       await router.push({ path: "/search", query: q ? { q } : {} });
-    } else if (back === "recent") {
-      await router.push({ path: "/recent", query: scope ? { scope } : {} });
     } else if (back === "home" || back === "shelf" || back === "tags" || back === "browse") {
       await router.push(`/${back}`);
     } else if (typeof from === "string" && from) {

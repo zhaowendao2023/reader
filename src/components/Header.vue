@@ -23,23 +23,11 @@ let searchTimer = null;
 // 主界面和搜索页适合直接输入，其它资料浏览页用按钮按需展开，设置页隐藏。
 const searchMode = computed(() => {
   if (route.path === "/" || route.path === "/search") return "full";
-  if (["/shelf", "/browse", "/tags", "/recent"].includes(route.path)) return "button";
+  if (["/shelf", "/browse", "/tags"].includes(route.path)) return "button";
   return "hidden";
 });
 
 const showSearchInput = computed(() => searchMode.value === "full" || searchExpanded.value);
-
-// 「最近」范围跟当前主界面视图；其它页面一律全部。
-const recentScope = computed(() => {
-  if (route.name !== "Home") return "all";
-  return ui.homeMode === "comics" || ui.homeMode === "media" ? ui.homeMode : "all";
-});
-
-const openRecent = () => {
-  if (route.path === "/recent") return;
-  const scope = recentScope.value;
-  router.push({ path: "/recent", query: scope === "all" ? {} : { scope } });
-};
 
 const topItems = computed(() => ui.searchItems.slice(0, 8));
 
@@ -212,15 +200,6 @@ onUnmounted(() => {
         >
           <Icon id="search" :size="19" />
         </button>
-        <button
-          class="tb-btn tb-recent"
-          :class="{ 'is-active': route.path === '/recent' }"
-          title="最近"
-          aria-label="最近"
-          @click="openRecent"
-        >
-          <Icon id="history" :size="19" />
-        </button>
       </div>
 
       <div v-if="isWindows" class="tb-drag" data-tauri-drag-region @mousedown="appWindow.startDragging"></div>
@@ -292,18 +271,11 @@ onUnmounted(() => {
 
 /* 顶栏本身不可见，只让独立操作保留轻量玻璃底。 */
 .tb-right .tb-btn,
-.tb-search-launcher,
-.tb-recent {
+.tb-search-launcher {
   border: 1px solid var(--line);
   background: color-mix(in srgb, var(--bg-1) 72%, transparent);
   backdrop-filter: blur(14px) saturate(1.25);
   box-shadow: 0 4px 16px color-mix(in srgb, #000 10%, transparent);
-}
-
-.tb-recent.is-active {
-  border-color: transparent;
-  background: var(--accent-soft);
-  color: var(--accent);
 }
 
 .tb-search {

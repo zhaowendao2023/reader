@@ -37,12 +37,6 @@ const shellChildren = [
     component: () => import("@/components/Settings.vue"),
     meta: { nav: { label: "设置", icon: "settings", index: "05", foot: true } },
   },
-  // 顶栏图标进入，不进导航项。
-  {
-    path: "recent",
-    name: "Recent",
-    component: () => import("@/components/Recent.vue"),
-  },
 ];
 
 const routes = [
