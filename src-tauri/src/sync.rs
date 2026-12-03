@@ -219,7 +219,10 @@ pub fn search_items_inner(
 
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
     let rows = stmt
-        .query_map(rusqlite::params_from_iter(params.iter().map(|p| p.as_ref())), row_to_item)
+        .query_map(
+            rusqlite::params_from_iter(params.iter().map(|p| p.as_ref())),
+            row_to_item,
+        )
         .map_err(|e| e.to_string())?;
     let mut items = Vec::new();
     for r in rows {
@@ -293,10 +296,7 @@ pub fn search_items_inner(
                 .map_err(|e| e.to_string())?;
             let rows = stmt
                 .query_map([], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, Option<String>>(1)?,
-                    ))
+                    Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
                 })
                 .map_err(|e| e.to_string())?;
             for r in rows {
@@ -452,7 +452,11 @@ pub fn add_favorite_inner(conn: &Connection, path: &str, name: &str) -> Result<(
 
 pub fn remove_favorite_inner(conn: &Connection, path: &str) -> Result<(), String> {
     let path_key = canon_key(path);
-    let sep = if cfg!(target_os = "windows") { "\\" } else { "/" };
+    let sep = if cfg!(target_os = "windows") {
+        "\\"
+    } else {
+        "/"
+    };
     conn.execute(
         "DELETE FROM items WHERE kind = 'favorite' AND path_key = ?1",
         params![path_key],
@@ -537,7 +541,11 @@ pub fn sync_favorite_inner(
     let now = now_ms();
     let fav_key = canon_key(&favorite.path_key);
     let fav_id = hash_hex(&fav_key);
-    let sep = if cfg!(target_os = "windows") { "\\" } else { "/" };
+    let sep = if cfg!(target_os = "windows") {
+        "\\"
+    } else {
+        "/"
+    };
 
     // 1. Favorite root itself. size/mtime/media_type/extra are persisted so the
     // frontend can serve unchanged subtrees from this index without re-reading
@@ -654,9 +662,7 @@ pub fn list_items_inner(conn: &Connection) -> Result<Vec<ItemRow>, String> {
             "SELECT {ITEM_COLUMNS} FROM items WHERE missing = 0 ORDER BY name"
         ))
         .map_err(|e| e.to_string())?;
-    let rows = stmt
-        .query_map([], row_to_item)
-        .map_err(|e| e.to_string())?;
+    let rows = stmt.query_map([], row_to_item).map_err(|e| e.to_string())?;
     rows.map(|r| r.map_err(|e| e.to_string())).collect()
 }
 
@@ -763,10 +769,42 @@ mod tests {
     fn search_finds_kinds_and_groups_file_hits_under_parents() {
         let conn = open_db();
         insert_item(&conn, "fav", "favorite", "My Fav", "f:\\fav", None, 0);
-        insert_item(&conn, "c1", "comic", "One Piece 100.cbz", "f:\\fav\\One Piece 100.cbz", Some("f:\\fav"), 0);
-        insert_item(&conn, "p1", "pack", "Anime 2024", "f:\\fav\\Anime 2024", Some("f:\\fav"), 0);
-        insert_item(&conn, "v1", "video", "EP 01.mkv", "f:\\fav\\Anime 2024\\EP 01.mkv", Some("f:\\fav\\Anime 2024"), 0);
-        insert_item(&conn, "img1", "image", "cover art.jpg", "f:\\fav\\Anime 2024\\cover art.jpg", Some("f:\\fav\\Anime 2024"), 0);
+        insert_item(
+            &conn,
+            "c1",
+            "comic",
+            "One Piece 100.cbz",
+            "f:\\fav\\One Piece 100.cbz",
+            Some("f:\\fav"),
+            0,
+        );
+        insert_item(
+            &conn,
+            "p1",
+            "pack",
+            "Anime 2024",
+            "f:\\fav\\Anime 2024",
+            Some("f:\\fav"),
+            0,
+        );
+        insert_item(
+            &conn,
+            "v1",
+            "video",
+            "EP 01.mkv",
+            "f:\\fav\\Anime 2024\\EP 01.mkv",
+            Some("f:\\fav\\Anime 2024"),
+            0,
+        );
+        insert_item(
+            &conn,
+            "img1",
+            "image",
+            "cover art.jpg",
+            "f:\\fav\\Anime 2024\\cover art.jpg",
+            Some("f:\\fav\\Anime 2024"),
+            0,
+        );
 
         // Comic name search hits the file only.
         let res = search_items_inner(&conn, "one", None, None).unwrap();
@@ -790,7 +828,15 @@ mod tests {
     fn search_collapses_series_files_into_matched_parent() {
         let conn = open_db();
         // 结构 A：pack 直接装单集
-        insert_item(&conn, "p1", "pack", "哆啦A梦", "f:\\video\\哆啦A梦", Some("f:\\video"), 0);
+        insert_item(
+            &conn,
+            "p1",
+            "pack",
+            "哆啦A梦",
+            "f:\\video\\哆啦A梦",
+            Some("f:\\video"),
+            0,
+        );
         insert_item(
             &conn,
             "v1",
@@ -810,7 +856,15 @@ mod tests {
             0,
         );
         // 结构 B：group -> 季子目录 -> 单集（子目录名不含系列名，是原 bug 的漏网场景）
-        insert_item(&conn, "g1", "group", "蜡笔小新", "f:\\video\\蜡笔小新", Some("f:\\video"), 0);
+        insert_item(
+            &conn,
+            "g1",
+            "group",
+            "蜡笔小新",
+            "f:\\video\\蜡笔小新",
+            Some("f:\\video"),
+            0,
+        );
         insert_item(
             &conn,
             "p2",
@@ -880,15 +934,34 @@ mod tests {
         insert_item(&conn, "gone", "comic", "Gone.cbz", "gone", None, 1);
 
         // Literal percent and underscore must match, not act as wildcards.
-        assert_eq!(search_items_inner(&conn, "%", None, None).unwrap().items.len(), 1);
-        assert_eq!(search_items_inner(&conn, "100%", None, None).unwrap().items.len(), 1);
+        assert_eq!(
+            search_items_inner(&conn, "%", None, None)
+                .unwrap()
+                .items
+                .len(),
+            1
+        );
+        assert_eq!(
+            search_items_inner(&conn, "100%", None, None)
+                .unwrap()
+                .items
+                .len(),
+            1
+        );
         let res = search_items_inner(&conn, "a_c", None, None).unwrap();
-        assert_eq!(res.items.len(), 1, "a_c must match only the literal underscore row");
+        assert_eq!(
+            res.items.len(),
+            1,
+            "a_c must match only the literal underscore row"
+        );
         assert_eq!(res.items[0].name, "x_a_c.cbz");
         // With an unescaped _ the same query would also match abc.cbz.
 
         // Missing rows are invisible to search.
-        assert!(search_items_inner(&conn, "gone", None, None).unwrap().items.is_empty());
+        assert!(search_items_inner(&conn, "gone", None, None)
+            .unwrap()
+            .items
+            .is_empty());
     }
 
     #[test]
@@ -941,16 +1014,32 @@ mod tests {
         sync_favorite_inner(&conn, &fav, &entries).unwrap();
 
         let manual_missing: i64 = conn
-            .query_row("SELECT missing FROM items WHERE path_key='manual'", [], |r| r.get(0))
+            .query_row(
+                "SELECT missing FROM items WHERE path_key='manual'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         let stale_missing: i64 = conn
-            .query_row("SELECT missing FROM items WHERE path_key='f:\\fav\\old.cbz'", [], |r| r.get(0))
+            .query_row(
+                "SELECT missing FROM items WHERE path_key='f:\\fav\\old.cbz'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         let new_missing: i64 = conn
-            .query_row("SELECT missing FROM items WHERE path_key='f:\\fav\\a.cbz'", [], |r| r.get(0))
+            .query_row(
+                "SELECT missing FROM items WHERE path_key='f:\\fav\\a.cbz'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         let fav_missing: i64 = conn
-            .query_row("SELECT missing FROM items WHERE path_key='f:\\fav'", [], |r| r.get(0))
+            .query_row(
+                "SELECT missing FROM items WHERE path_key='f:\\fav'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
 
         assert_eq!(manual_missing, 0, "manual books must not be touched");
@@ -980,7 +1069,9 @@ mod tests {
         sync_favorite_inner(&conn, &fav, &entries).unwrap();
 
         let items: i64 = conn
-            .query_row("SELECT COUNT(*) FROM items WHERE missing=0", [], |r| r.get(0))
+            .query_row("SELECT COUNT(*) FROM items WHERE missing=0", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(items, 2); // favorite + comic, no duplicates
     }
@@ -1086,11 +1177,19 @@ mod tests {
         remove_favorite_inner(&conn, "F:\\fav").unwrap();
         assert_eq!(get_favorites_inner(&conn).unwrap().len(), 0);
         let remains: i64 = conn
-            .query_row("SELECT COUNT(*) FROM items WHERE path_key = 'f:\\fav\\a.cbz'", [], |r| r.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM items WHERE path_key = 'f:\\fav\\a.cbz'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(remains, 0, "subtree should be deleted");
         let progress: i64 = conn
-            .query_row("SELECT COUNT(*) FROM progress WHERE item_id = 'c1'", [], |r| r.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM progress WHERE item_id = 'c1'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(progress, 0, "progress should cascade");
     }
@@ -1130,10 +1229,18 @@ mod tests {
 
         sync_favorite_inner(&conn, &fav, &[pack]).unwrap();
         let fav_mtime: Option<i64> = conn
-            .query_row("SELECT mtime FROM items WHERE path_key='f:\\fav'", [], |r| r.get(0))
+            .query_row(
+                "SELECT mtime FROM items WHERE path_key='f:\\fav'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         let pack_mtime: Option<i64> = conn
-            .query_row("SELECT mtime FROM items WHERE path_key='f:\\fav\\anime'", [], |r| r.get(0))
+            .query_row(
+                "SELECT mtime FROM items WHERE path_key='f:\\fav\\anime'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(fav_mtime, Some(1000), "favorite mtime persisted");
         assert_eq!(pack_mtime, Some(2000), "pack dir mtime persisted");
@@ -1158,7 +1265,11 @@ mod tests {
         };
         sync_favorite_inner(&conn, &fav, &[pack2]).unwrap();
         let refreshed: Option<i64> = conn
-            .query_row("SELECT mtime FROM items WHERE path_key='f:\\fav\\anime'", [], |r| r.get(0))
+            .query_row(
+                "SELECT mtime FROM items WHERE path_key='f:\\fav\\anime'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(refreshed, Some(3000), "mtime refreshed on re-sync");
 
@@ -1176,7 +1287,15 @@ mod tests {
     fn force_rescan_marks_favorites_unsynced() {
         let conn = open_db();
         insert_item(&conn, "fav", "favorite", "My Fav", "f:\\fav", None, 0);
-        insert_item(&conn, "c1", "comic", "c1.cbz", "f:\\fav\\c1.cbz", Some("f:\\fav"), 0);
+        insert_item(
+            &conn,
+            "c1",
+            "comic",
+            "c1.cbz",
+            "f:\\fav\\c1.cbz",
+            Some("f:\\fav"),
+            0,
+        );
 
         // 刚插入：created_at == updated_at → 未同步
         let synced: i64 = conn
@@ -1235,8 +1354,24 @@ mod tests {
     #[test]
     fn search_matches_tags_and_marks_matched_tags() {
         let conn = open_db();
-        insert_item(&conn, "c1", "comic", "Some Book.cbz", "p\\Some Book.cbz", Some("p"), 0);
-        insert_item(&conn, "c2", "comic", "Another.cbz", "p\\Another.cbz", Some("p"), 0);
+        insert_item(
+            &conn,
+            "c1",
+            "comic",
+            "Some Book.cbz",
+            "p\\Some Book.cbz",
+            Some("p"),
+            0,
+        );
+        insert_item(
+            &conn,
+            "c2",
+            "comic",
+            "Another.cbz",
+            "p\\Another.cbz",
+            Some("p"),
+            0,
+        );
         tag_item(&conn, "c1", "追番");
 
         // 按标签名搜索：名称不含关键词的条目被标签命中，且带 matchedTags 标记
@@ -1255,7 +1390,15 @@ mod tests {
     #[test]
     fn search_collapses_tag_matched_series_files() {
         let conn = open_db();
-        insert_item(&conn, "p1", "pack", "Anime 2024", "f:\\fav\\Anime 2024", Some("f:\\fav"), 0);
+        insert_item(
+            &conn,
+            "p1",
+            "pack",
+            "Anime 2024",
+            "f:\\fav\\Anime 2024",
+            Some("f:\\fav"),
+            0,
+        );
         insert_item(
             &conn,
             "v1",
@@ -1275,7 +1418,11 @@ mod tests {
 
         let res = search_items_inner(&conn, "追番", None, None).unwrap();
         let kinds: Vec<&str> = res.items.iter().map(|i| i.kind.as_str()).collect();
-        assert_eq!(kinds, vec!["pack"], "tag-matched series collapses its tagged files");
+        assert_eq!(
+            kinds,
+            vec!["pack"],
+            "tag-matched series collapses its tagged files"
+        );
         assert_eq!(res.items[0].matched_tags, vec!["追番".to_string()]);
         assert!(res.parents.is_empty());
     }
@@ -1283,7 +1430,15 @@ mod tests {
     #[test]
     fn search_tag_hit_on_file_returns_parent() {
         let conn = open_db();
-        insert_item(&conn, "p1", "pack", "Season 1", "f:\\fav\\Season 1", Some("f:\\fav"), 0);
+        insert_item(
+            &conn,
+            "p1",
+            "pack",
+            "Season 1",
+            "f:\\fav\\Season 1",
+            Some("f:\\fav"),
+            0,
+        );
         insert_item(
             &conn,
             "v1",

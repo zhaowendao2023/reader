@@ -49,11 +49,13 @@ impl AppDb {
     }
 }
 
+type MigrationApply = fn(&Connection, &Path) -> Result<(), Box<dyn std::error::Error>>;
+
 struct Migration {
     version: i64,
     name: &'static str,
     sql: Option<&'static str>,
-    apply: Option<fn(&Connection, &Path) -> Result<(), Box<dyn std::error::Error>>>,
+    apply: Option<MigrationApply>,
 }
 
 /// Every schema change is appended here as a new entry. Old versions upgrade

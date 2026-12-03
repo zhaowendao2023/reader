@@ -147,7 +147,11 @@ fn open_all_files_access_settings(app: tauri::AppHandle) -> Result<(), String> {
     #[cfg(target_os = "android")]
     {
         let handle = app.state::<AllFilesAccess<tauri::Wry>>();
-        handle.0.run_mobile_plugin::<serde_json::Value>("openAllFilesAccessSettings", "").map(|_| ()).map_err(|e| e.to_string())
+        handle
+            .0
+            .run_mobile_plugin::<serde_json::Value>("openAllFilesAccessSettings", "")
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -211,7 +215,10 @@ fn get_system_bar_insets(app: tauri::AppHandle) -> Result<BarInsets, String> {
     #[cfg(not(target_os = "android"))]
     {
         let _ = app;
-        Ok(BarInsets { top: 0.0, bottom: 0.0 })
+        Ok(BarInsets {
+            top: 0.0,
+            bottom: 0.0,
+        })
     }
 }
 
@@ -271,11 +278,11 @@ struct DirMeta {
 }
 
 fn file_mtime_ms(path: &std::path::Path) -> Option<i64> {
-    std::fs::metadata(path)
-        .ok()?
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_millis() as i64))
+    std::fs::metadata(path).ok()?.modified().ok().and_then(|t| {
+        t.duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .map(|d| d.as_millis() as i64)
+    })
 }
 
 /// Lists a directory with per-entry mtime. The frontend uses these mtimes to
@@ -296,9 +303,16 @@ fn read_dir_meta(path: String) -> Result<DirMeta, String> {
         let name = entry.file_name().to_string_lossy().to_string();
         let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
         let mtime = file_mtime_ms(&entry.path());
-        entries.push(DirMetaEntry { name, is_dir, mtime });
+        entries.push(DirMetaEntry {
+            name,
+            is_dir,
+            mtime,
+        });
     }
-    Ok(DirMeta { self_mtime, entries })
+    Ok(DirMeta {
+        self_mtime,
+        entries,
+    })
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -308,56 +322,62 @@ pub fn run() {
     builder
         .plugin(
             tauri::plugin::Builder::new("systemui")
-                .setup(|app: &tauri::AppHandle, api: tauri::plugin::PluginApi<tauri::Wry, ()>| {
-                    #[cfg(target_os = "android")]
-                    {
-                        let handle = api
-                            .register_android_plugin("com.tauri_app.reader", "SystemUiPlugin")
-                            .map_err(|e| -> Box<dyn std::error::Error> { Box::new(e) })?;
-                        app.manage(SystemUiAccess(handle));
-                    }
-                    #[cfg(not(target_os = "android"))]
-                    {
-                        let _ = (app, api);
-                    }
-                    Ok(())
-                })
+                .setup(
+                    |app: &tauri::AppHandle, api: tauri::plugin::PluginApi<tauri::Wry, ()>| {
+                        #[cfg(target_os = "android")]
+                        {
+                            let handle = api
+                                .register_android_plugin("com.tauri_app.reader", "SystemUiPlugin")
+                                .map_err(|e| -> Box<dyn std::error::Error> { Box::new(e) })?;
+                            app.manage(SystemUiAccess(handle));
+                        }
+                        #[cfg(not(target_os = "android"))]
+                        {
+                            let _ = (app, api);
+                        }
+                        Ok(())
+                    },
+                )
                 .build(),
         )
         .plugin(
             tauri::plugin::Builder::new("allfiles")
-                .setup(|app: &tauri::AppHandle, api: tauri::plugin::PluginApi<tauri::Wry, ()>| {
-                    #[cfg(target_os = "android")]
-                    {
-                        let handle = api
-                            .register_android_plugin("com.tauri_app.reader", "AllFilesPlugin")
-                            .map_err(|e| -> Box<dyn std::error::Error> { Box::new(e) })?;
-                        app.manage(AllFilesAccess(handle));
-                    }
-                    #[cfg(not(target_os = "android"))]
-                    {
-                        let _ = (app, api);
-                    }
-                    Ok(())
-                })
+                .setup(
+                    |app: &tauri::AppHandle, api: tauri::plugin::PluginApi<tauri::Wry, ()>| {
+                        #[cfg(target_os = "android")]
+                        {
+                            let handle = api
+                                .register_android_plugin("com.tauri_app.reader", "AllFilesPlugin")
+                                .map_err(|e| -> Box<dyn std::error::Error> { Box::new(e) })?;
+                            app.manage(AllFilesAccess(handle));
+                        }
+                        #[cfg(not(target_os = "android"))]
+                        {
+                            let _ = (app, api);
+                        }
+                        Ok(())
+                    },
+                )
                 .build(),
         )
         .plugin(
             tauri::plugin::Builder::new("video")
-                .setup(|app: &tauri::AppHandle, api: tauri::plugin::PluginApi<tauri::Wry, ()>| {
-                    #[cfg(target_os = "android")]
-                    {
-                        let handle = api
-                            .register_android_plugin("com.tauri_app.reader", "VideoPlugin")
-                            .map_err(|e| -> Box<dyn std::error::Error> { Box::new(e) })?;
-                        app.manage(video::VideoAccess(handle));
-                    }
-                    #[cfg(not(target_os = "android"))]
-                    {
-                        let _ = (app, api);
-                    }
-                    Ok(())
-                })
+                .setup(
+                    |app: &tauri::AppHandle, api: tauri::plugin::PluginApi<tauri::Wry, ()>| {
+                        #[cfg(target_os = "android")]
+                        {
+                            let handle = api
+                                .register_android_plugin("com.tauri_app.reader", "VideoPlugin")
+                                .map_err(|e| -> Box<dyn std::error::Error> { Box::new(e) })?;
+                            app.manage(video::VideoAccess(handle));
+                        }
+                        #[cfg(not(target_os = "android"))]
+                        {
+                            let _ = (app, api);
+                        }
+                        Ok(())
+                    },
+                )
                 .build(),
         )
         .plugin(tauri_plugin_store::Builder::new().build())

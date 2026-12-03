@@ -38,11 +38,10 @@ pub fn dirname_key(path: &str) -> String {
 }
 
 pub fn leaf_name(path: &str) -> String {
-    path.split(['/', '\\'])
-        .filter(|s| !s.is_empty())
-        .last()
-        .unwrap_or(path)
-        .to_string()
+    match trim_sep(path).rsplit(['/', '\\']).find(|s| !s.is_empty()) {
+        Some(name) => name.to_string(),
+        None => path.to_string(),
+    }
 }
 
 pub fn now_ms() -> i64 {

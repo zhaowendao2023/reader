@@ -65,15 +65,17 @@ mod imp {
         GetModuleHandleW, GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DestroyWindow, DispatchMessageW, IsWindow, MSG, PeekMessageW,
-        SetWindowPos, TranslateMessage, HWND_BOTTOM, PM_REMOVE, SWP_HIDEWINDOW, SWP_NOACTIVATE,
-        SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, WM_QUIT, WS_CHILD, WS_DISABLED, WS_VISIBLE,
+        CreateWindowExW, DestroyWindow, DispatchMessageW, IsWindow, PeekMessageW, SetWindowPos,
+        TranslateMessage, HWND_BOTTOM, MSG, PM_REMOVE, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOSIZE, SWP_SHOWWINDOW, WM_QUIT, WS_CHILD, WS_DISABLED, WS_VISIBLE,
     };
 
     type MpvCreate = unsafe extern "C" fn() -> *mut c_void;
     type MpvInitialize = unsafe extern "C" fn(*mut c_void) -> c_int;
-    type MpvSetOptionString = unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char) -> c_int;
-    type MpvSetPropertyString = unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char) -> c_int;
+    type MpvSetOptionString =
+        unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char) -> c_int;
+    type MpvSetPropertyString =
+        unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char) -> c_int;
     type MpvGetPropertyString = unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_char;
     type MpvCommand = unsafe extern "C" fn(*mut c_void, *const *const c_char) -> c_int;
     type MpvCommandString = unsafe extern "C" fn(*mut c_void, *const c_char) -> c_int;
@@ -139,8 +141,8 @@ mod imp {
     /// 把它放在那里。以 exe 位置为基准而不是进程工作目录，避免从快捷方式、
     /// 文件关联或任意目录启动时路径失效。
     fn locate_mpv_dll() -> Result<PathBuf, String> {
-        let exe = std::env::current_exe()
-            .map_err(|e| format!("resolve current exe failed: {e}"))?;
+        let exe =
+            std::env::current_exe().map_err(|e| format!("resolve current exe failed: {e}"))?;
         let dir = exe.parent().unwrap_or_else(|| Path::new("."));
         let candidate = dir.join("libmpv-2.dll");
         if candidate.exists() {
@@ -155,10 +157,7 @@ mod imp {
                 return Ok(dev);
             }
         }
-        Err(format!(
-            "libmpv-2.dll not found next to {}",
-            exe.display()
-        ))
+        Err(format!("libmpv-2.dll not found next to {}", exe.display()))
     }
 
     unsafe fn symbol<T: Copy>(module: HMODULE, name: &str) -> Result<T, String> {
@@ -261,9 +260,15 @@ mod imp {
                 // 关键：SWP_NOMOVE|SWP_NOSIZE 必须带上，否则 SetWindowPos
                 // 会按传入的 (0,0,0,0) 把窗口折叠成 0x0，画面消失（音频还在放）。
                 let (insert_after, flags) = if visible {
-                    (Some(HWND_BOTTOM), SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE)
+                    (
+                        Some(HWND_BOTTOM),
+                        SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE,
+                    )
                 } else {
-                    (None, SWP_NOACTIVATE | SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE)
+                    (
+                        None,
+                        SWP_NOACTIVATE | SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE,
+                    )
                 };
                 SetWindowPos(self.child, insert_after, 0, 0, 0, 0, flags)
             }
@@ -577,7 +582,9 @@ mod imp {
                     break dur;
                 }
                 if start.elapsed().as_secs_f64() >= 10.0 {
-                    return Err("mpv: no decodable video stream (video-format never set)".to_string());
+                    return Err(
+                        "mpv: no decodable video stream (video-format never set)".to_string()
+                    );
                 }
                 std::thread::sleep(Duration::from_millis(80));
             };
@@ -778,9 +785,8 @@ mod imp {
             let key = CString::new(key).map_err(|e| e.to_string())?;
             objects
                 .check(mpv_set_option_string(handle, key.as_ptr(), value.as_ptr()))
-                .map_err(|e| {
+                .inspect_err(|_| {
                     let _ = DestroyWindow(child);
-                    e
                 })?;
         }
         for (key, value) in extra {
@@ -788,16 +794,14 @@ mod imp {
             let value = CString::new(value).map_err(|e| e.to_string())?;
             objects
                 .check(mpv_set_option_string(handle, key.as_ptr(), value.as_ptr()))
-                .map_err(|e| {
+                .inspect_err(|_| {
                     let _ = DestroyWindow(child);
-                    e
                 })?;
         }
 
         let code = mpv_initialize(handle);
-        objects.check(code).map_err(|e| {
+        objects.check(code).inspect_err(|_| {
             let _ = DestroyWindow(child);
-            e
         })?;
         // 光标相关是运行时属性，必须在 initialize 之后设置。
         // input-cursor=no：mpv 不改变光标形状（否则鼠标移到视频区光标会变）。
@@ -810,9 +814,8 @@ mod imp {
             let key = CString::new(key).map_err(|e| e.to_string())?;
             objects
                 .check(mpv_set_option_string(handle, key.as_ptr(), value.as_ptr()))
-                .map_err(|e| {
+                .inspect_err(|_| {
                     let _ = DestroyWindow(child);
-                    e
                 })?;
         }
         objects.set_bounds(x, y, width, height)?;
@@ -881,7 +884,9 @@ pub struct MpvPool;
 #[cfg(target_os = "windows")]
 impl Default for MpvPool {
     fn default() -> Self {
-        Self(Arc::new(Mutex::new((0..MPV_POOL_SIZE).map(|_| None).collect())))
+        Self(Arc::new(Mutex::new(
+            (0..MPV_POOL_SIZE).map(|_| None).collect(),
+        )))
     }
 }
 
@@ -1316,16 +1321,16 @@ mod tests {
     use windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
 
     fn make_parent() -> windows::Win32::Foundation::HWND {
+        use windows::core::w;
         use windows::Win32::Foundation::HINSTANCE;
         use windows::Win32::System::LibraryLoader::GetModuleHandleW;
         use windows::Win32::UI::WindowsAndMessaging::{
             CreateWindowExW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
         };
-        use windows::core::w;
         let instance = unsafe { GetModuleHandleW(None) }
             .ok()
             .map(|m| HINSTANCE(m.0));
-        let parent = unsafe {
+        unsafe {
             CreateWindowExW(
                 Default::default(),
                 w!("STATIC"),
@@ -1341,8 +1346,7 @@ mod tests {
                 None,
             )
         }
-        .expect("test window should be created");
-        parent
+        .expect("test window should be created")
     }
 
     fn fixture() -> String {
@@ -1390,7 +1394,9 @@ mod tests {
             )?;
             let result = run(&player);
             drop(player);
-            unsafe { let _ = DestroyWindow(parent); }
+            unsafe {
+                let _ = DestroyWindow(parent);
+            }
             result
         });
 

@@ -15,7 +15,9 @@ use serde_json::Value;
 
 use crate::paths::{canon_key, dirname_key, hash_hex, leaf_name, now_ms, trim_sep};
 
-const VIDEO_EXTS: &[&str] = &["mp4", "mkv", "webm", "mov", "avi", "ts", "m2ts", "flv", "wmv"];
+const VIDEO_EXTS: &[&str] = &[
+    "mp4", "mkv", "webm", "mov", "avi", "ts", "m2ts", "flv", "wmv",
+];
 const IMAGE_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "gif"];
 
 pub fn run(conn: &Connection, data_dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
@@ -219,11 +221,9 @@ mod tests {
         assert_eq!(book.3.as_deref(), Some("Comics"));
 
         let prog: (String, i64, Option<i64>) = conn
-            .query_row(
-                "SELECT item_id, updated_at, page FROM progress",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
+            .query_row("SELECT item_id, updated_at, page FROM progress", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
             .unwrap();
         assert_eq!(prog.0, expected_id);
         assert_eq!(prog.1, 123456);

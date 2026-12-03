@@ -145,18 +145,13 @@ pub fn get_item_tags_inner(conn: &Connection, path_key: &str) -> Result<Vec<TagR
 }
 
 /// 一次取回多个标签下的条目名称样本（漫画），供前端推断 kind。
-pub fn get_tag_samples_inner(
-    conn: &Connection,
-    tag_ids: &[i64],
-) -> Result<Vec<TagSample>, String> {
+pub fn get_tag_samples_inner(conn: &Connection, tag_ids: &[i64]) -> Result<Vec<TagSample>, String> {
     if tag_ids.is_empty() {
         return Ok(Vec::new());
     }
     let placeholders = vec!["?"; tag_ids.len()].join(",");
     let sql = SAMPLE_SQL.replace("{}", &placeholders);
-    let mut stmt = conn
-        .prepare(&sql)
-        .map_err(|e| e.to_string())?;
+    let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
     // 参数：tag_ids… + LIMIT
     let mut params_vec: Vec<Box<dyn rusqlite::types::ToSql>> = tag_ids
         .iter()
@@ -330,7 +325,7 @@ pub fn get_tag_items_inner(
          ORDER BY name COLLATE NOCASE LIMIT ?{}",
         tag_ids.len() + 1
     );
-    params_vec.push(Box::new(limit as i64));
+    params_vec.push(Box::new(limit));
 
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
     let rows = stmt
@@ -512,7 +507,8 @@ mod tests {
         insert_item(&conn, "c1", "comic", "a.cbz", "p\\a.cbz", Some("p"));
         set_item_tags_inner(&conn, "p\\a.cbz", &["追番".to_string()]).unwrap();
 
-        conn.execute("DELETE FROM items WHERE id = 'c1'", []).unwrap();
+        conn.execute("DELETE FROM items WHERE id = 'c1'", [])
+            .unwrap();
         // 标签是共享词表：条目删除只清链接，标签本身保留、计数归零
         assert!(get_item_tags_inner(&conn, "p\\a.cbz").unwrap().is_empty());
         let all = list_tags_inner(&conn).unwrap();
@@ -525,12 +521,9 @@ mod tests {
     fn rename_tag_conflict_and_ok() {
         let conn = open_db();
         insert_item(&conn, "c1", "comic", "a.cbz", "p\\a.cbz", Some("p"));
-        let tags = set_item_tags_inner(
-            &conn,
-            "p\\a.cbz",
-            &["旧名".to_string(), "占用".to_string()],
-        )
-        .unwrap();
+        let tags =
+            set_item_tags_inner(&conn, "p\\a.cbz", &["旧名".to_string(), "占用".to_string()])
+                .unwrap();
         let old_id = tags.iter().find(|t| t.name == "旧名").unwrap().id;
         let taken_id = tags.iter().find(|t| t.name == "占用").unwrap().id;
 
@@ -552,7 +545,14 @@ mod tests {
     #[test]
     fn get_tag_items_lists_and_groups_files_under_parents() {
         let conn = open_db();
-        insert_item(&conn, "p1", "pack", "Anime 2024", "p\\Anime 2024", Some("p"));
+        insert_item(
+            &conn,
+            "p1",
+            "pack",
+            "Anime 2024",
+            "p\\Anime 2024",
+            Some("p"),
+        );
         insert_item(
             &conn,
             "v1",
@@ -561,7 +561,14 @@ mod tests {
             "p\\Anime 2024\\EP 01.mkv",
             Some("p\\Anime 2024"),
         );
-        insert_item(&conn, "c1", "comic", "One Piece 100.cbz", "p\\One Piece 100.cbz", Some("p"));
+        insert_item(
+            &conn,
+            "c1",
+            "comic",
+            "One Piece 100.cbz",
+            "p\\One Piece 100.cbz",
+            Some("p"),
+        );
 
         // 给 pack 和单集分别打不同标签
         let pack_tags = set_item_tags_inner(&conn, "p\\Anime 2024", &["追番".to_string()]).unwrap();
@@ -589,7 +596,9 @@ mod tests {
         insert_item(&conn, "c2", "comic", "b.cbz", "p\\b.cbz", Some("p"));
         insert_item(&conn, "c3", "comic", "c.cbz", "p\\c.cbz", Some("p"));
 
-        let tags_a = set_item_tags_inner(&conn, "p\\a.cbz", &["追番".to_string(), "完结".to_string()]).unwrap();
+        let tags_a =
+            set_item_tags_inner(&conn, "p\\a.cbz", &["追番".to_string(), "完结".to_string()])
+                .unwrap();
         let tags_b = set_item_tags_inner(&conn, "p\\b.cbz", &["追番".to_string()]).unwrap();
         let _tags_c = set_item_tags_inner(&conn, "p\\c.cbz", &["日常".to_string()]).unwrap();
         let zhui = tags_a.iter().find(|t| t.name == "追番").unwrap().id;
@@ -605,7 +614,10 @@ mod tests {
         let res = get_tag_items_inner(&conn, &[zhui, wan], None).unwrap();
         let ids: Vec<&str> = res.items.iter().map(|i| i.id.as_str()).collect();
         assert_eq!(ids, vec!["c1"]);
-        assert_eq!(res.items[0].matched_tags, vec!["完结".to_string(), "追番".to_string()]);
+        assert_eq!(
+            res.items[0].matched_tags,
+            vec!["完结".to_string(), "追番".to_string()]
+        );
 
         // 空选择：直接空结果
         let res = get_tag_items_inner(&conn, &[], None).unwrap();
@@ -635,7 +647,14 @@ mod tests {
         let conn = open_db();
         insert_item(&conn, "c1", "comic", "角色A登场.cbz", "p\\a.cbz", Some("p"));
         insert_item(&conn, "c2", "comic", "角色A再临.cbz", "p\\b.cbz", Some("p"));
-        insert_item(&conn, "v1", "video", "ep01.mkv", "p\\v\\ep01.mkv", Some("p\\v"));
+        insert_item(
+            &conn,
+            "v1",
+            "video",
+            "ep01.mkv",
+            "p\\v\\ep01.mkv",
+            Some("p\\v"),
+        );
 
         let t1 = set_item_tags_inner(&conn, "p\\a.cbz", &["角色A".to_string()]).unwrap()[0].id;
         set_item_tags_inner(&conn, "p\\b.cbz", &["角色A".to_string()]).unwrap();
