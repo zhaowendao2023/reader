@@ -8,6 +8,13 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "test:js": "vitest run",
+    "e2e": "playwright test",
+    "e2e:ui": "playwright test --ui",
+    "check:rust": "cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets",
+    "fmt:rust": "cargo fmt --manifest-path src-tauri/Cargo.toml --check",
     "tauri": "tauri",
     "postinstall": "node scripts/fetch-mpv.mjs --soft",
     "mpv:fetch": "node scripts/fetch-mpv.mjs",
@@ -27,9 +34,14 @@
     "vue-router": "^4.5.1"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.65.2",
     "@tauri-apps/cli": "^2",
     "@vitejs/plugin-vue": "^5.2.1",
     "depcheck": "^1.4.7",
-    "vite": "^6.0.3"
+    "eslint": "^10.16.0",
+    "eslint-plugin-vue": "^10.13.0",
+    "vite": "^6.0.3",
+    "vitest": "^3.2.7"
   }
 }

@@ -46,7 +46,8 @@ export default defineConfig(async () => ({
       : undefined,
     watch: {
       // 3. tell Vite to ignore watching `src-tauri`
-      ignored: ["**/src-tauri/**"],
+      // 端到端测试的产物目录也不该触发整页 reload
+      ignored: ["**/src-tauri/**", "**/test-results/**", "**/playwright-report/**"],
     },
   },
   resolve: {
@@ -54,5 +55,10 @@ export default defineConfig(async () => ({
       '@': resolve(__dirname, 'src') // 关键配置
     }
   },
-  assetsInclude: ['**/*.wasm']
+  assetsInclude: ['**/*.wasm'],
+  // Vitest 复用这份配置：只跑纯逻辑单测，不进浏览器
+  test: {
+    include: ['tests/unit/**/*.test.js'],
+    environment: 'node'
+  }
 }));
