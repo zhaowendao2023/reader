@@ -222,8 +222,6 @@ const isEPUB = (path) => {
 }
 
 export const openFile = async (path) => {
-  const startTime = performance.now();
-
   let book
   let loader = null
   const ext = await extname(path)

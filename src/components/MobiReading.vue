@@ -9,7 +9,6 @@ const book = ref(null);
 const bookInfo = inject("bookInfo");
 const bookId = inject("bookId");
 const progressReady = inject("progressReady");
-const images = ref([]);
 const cssVars = useBooks().cssVarsData;
 
 const loadMobi = async (bookPath) => {

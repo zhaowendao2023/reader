@@ -3,7 +3,7 @@
  * Lucide 图标组件（统一图标源，简约线性风格）。
  * 默认 2px 描边，全部为清晰的几何图形。
  */
-const props = defineProps({
+defineProps({
   id: { type: String, default: "circle" },
   size: { type: [Number, String], default: 20 },
   strokeWidth: { type: [Number, String], default: 2 },

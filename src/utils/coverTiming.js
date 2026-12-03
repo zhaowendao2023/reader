@@ -17,14 +17,11 @@ export const recordTiming = (name, ms) => {
 };
 
 let flushTimer = null;
-let dirty = false;
 
 export const maybeFlushTiming = () => {
-  dirty = true;
   if (flushTimer) return;
   flushTimer = setTimeout(async () => {
     flushTimer = null;
-    dirty = false;
     const out = {};
     for (const [k, a] of Object.entries(agg)) {
       out[k] = { avg: +(a.sum / a.count).toFixed(1), count: a.count, max: +a.max.toFixed(1) };

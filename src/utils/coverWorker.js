@@ -5,11 +5,8 @@
 // 输入：{ id, bytes, maxEdge, mime, fmt }（bytes 经 transferable 零拷贝传入）
 // 输出：{ id, ok, bytes, width, height }（fmt='jpeg' 出 JPEG，否则 WebP，零拷贝返回）
 
-let inFlight = 0;
-
 self.onmessage = async (e) => {
   const { id, bytes, maxEdge, mime, fmt } = e.data || {};
-  inFlight++;
   try {
     if (!bytes || !bytes.byteLength) throw new Error("empty bytes");
     const blob = new Blob([bytes], { type: mime || "image/jpeg" });
@@ -38,7 +35,5 @@ self.onmessage = async (e) => {
     }
   } catch (err) {
     self.postMessage({ id, ok: false, error: String(err && err.message || err) });
-  } finally {
-    inFlight--;
   }
 };

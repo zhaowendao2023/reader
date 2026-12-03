@@ -3,7 +3,6 @@
 // 从 VideoPlayer.vue 抽出：它是唯一不经过触屏手势层的加速入口，却要和手势共享
 // 同一对 begin/endPressSpeed；另外 keyup 在窗口失焦时收不到，必须自带兜底恢复。
 // 本模块只处理按键语义，播放动作全部经注入的回调。
-import { reactive } from "vue";
 
 const NO_BOOST = false;
 

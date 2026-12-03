@@ -222,7 +222,7 @@ onUnmounted(() => {
         </CoverCell>
       </ul>
 
-      <template v-for="(group, g) in searchFileGroups" :key="group.parentPath">
+      <template v-for="group in searchFileGroups" :key="group.parentPath">
         <div class="search-section-title mono">
           文件 · 在「{{ group.parentName }}」中找到 {{ group.files.length }} 个匹配
         </div>

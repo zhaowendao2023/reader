@@ -6,7 +6,6 @@ import { useUI } from "../store/ui";
 import { useSettings } from "../store/settings";
 import {
   covers,
-  coverFailed,
   dirCache,
   getDrivesCache,
   setDrivesCache,

@@ -493,7 +493,7 @@ onUnmounted(() => {
               />
             </ul>
 
-            <template v-for="(group, g) in tagFileGroups" :key="group.parentPath">
+            <template v-for="group in tagFileGroups" :key="group.parentPath">
               <div class="sec-head">
                 <span class="sec-tick"></span>
                 <span class="sec-title mono">文件 · 在「{{ group.parentName }}」中</span>

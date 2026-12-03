@@ -64,7 +64,7 @@ const SERIES_WORDS = [
 const stripExt = (name) => String(name).replace(/\.[^.\\/]+$/, "");
 
 // 标题里成对括号/书名号中的名字 → 作者类标注（如「【banssee】女仆忤逆小队」）
-const BRACKET_RE = /[【\[(（][^】\]）)]*[】\]）)]/g;
+const BRACKET_RE = /[【[(（][^】\]）)]*[】\]）)]/g;
 
 const titlesLower = (itemNames) =>
   (itemNames || []).map((n) => stripExt(n).toLowerCase()).filter(Boolean);
