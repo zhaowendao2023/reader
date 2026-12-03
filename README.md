@@ -87,9 +87,12 @@ Rename-Item tauri-dev.log tauri-dev.log.old
 
 完整指南（三种路径、标准流程、全部踩坑与脚本用法）见 **[`docs/TESTING.md`](docs/TESTING.md)**，速览：
 
+- **静态检查**（最轻，改完先跑）：`pnpm lint`（ESLint）、`pnpm check:rust`（clippy）、`pnpm fmt:rust`（rustfmt 校验）。
+- **纯逻辑单测**：`pnpm test:js`（Vitest，`tests/unit/`）。
+- **端到端验证**（浏览器 mock + 本机 Chrome）：`pnpm e2e`（Playwright，12 个用例，约 40 秒）；单跑一个文件 `pnpm exec playwright test tests/e2e/tags.spec.js`；`pnpm e2e:ui` 开调试界面。
 - **浏览器 mock 预览**（布局走查）：`pnpm dev` → `http://localhost:1420/ui-test.html`（`scripts/ui-mock.js` 模拟 Tauri API + `scripts/testbook*.cbz` 测试书）。
 - **编译验证**：`pnpm exec vite build`。
-- **真实窗口 + CDP 驱动**（交互/状态类 bug 主路径）：直接运行 `scripts/dev-launch.ps1`。它会在启动前临时注入 `additionalBrowserArgs`（`--remote-debugging-port=9222 --remote-allow-origins=*`）、启动 `pnpm tauri dev`，退出后按字节还原配置，并清理残留 dev 进程链。之后用 `scripts/lib-cdp.mjs` / `scripts/cdp-shot.mjs` / `scripts/verify-dom.mjs` 驱动与断言。
+- **真实窗口 + CDP 驱动**（交互/状态类 bug 主路径）：直接运行 `scripts/dev-launch.ps1`。它会在启动前临时注入 `additionalBrowserArgs`（`--remote-debugging-port=9222 --remote-allow-origins=*`）、启动 `pnpm tauri dev`，退出后按字节还原配置，并清理残留 dev 进程链。脚本化断言走 `pnpm e2e`（浏览器版 app），真实窗口用于它覆盖不到的系统能力。
 
 > ⚠️ **两个必记的坑**：① `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` 环境变量在本项目**无效**（wry 显式覆盖），只有 `tauri.conf.json` 的 `additionalBrowserArgs` 生效，而该字段现在只由 `scripts/dev-launch.ps1` 临时注入；② 不要把调试端口手工写回 `tauri.conf.json`，否则 release 包会带 9222。
 
