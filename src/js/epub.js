@@ -797,15 +797,6 @@ class Loader {
         }
         if (!str) return null
 
-        // note that one can also just use `replaceString` for everything:
-        // ```
-        // const replaced = await this.replaceString(str, href, parents)
-        // return this.createURL(href, replaced, mediaType, parent)
-        // ```
-        // which is basically what Epub.js does, which is simpler, but will
-        // break things like iframes (because you don't want to replace links)
-        // or text that just happen to be paths
-
         // parse and replace in HTML
         if ([MIME.XHTML, MIME.HTML, MIME.SVG].includes(mediaType)) {
             let doc = new DOMParser().parseFromString(str, mediaType)

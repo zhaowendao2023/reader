@@ -1,19 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 
 /**
- * Android 系统栏（状态栏 + 导航栏）控制。
+ * Android 系统栏（状态栏 + 导航栏）控制：沉浸式内容页隐藏，其余页面透明显示。
  *
- * 需求：视频播放 / 图集放映 / 漫画阅读等沉浸式内容页隐藏系统栏，而其余
- * 普通界面显示「透明系统栏」——不是黑色封死的那种，而是 edge-to-edge
- * 内容延伸、图标颜色随主题明暗切换，与页面背景融为一体。
- *
- * 原生侧把系统栏固定为透明 + edge-to-edge。这里只负责：
- *   1. 切换显隐（enterSystemUIImmersive / exitSystemUIImmersive）；
- *   2. 把系统栏当前占用的 CSS 像素高度同步为 :root 上的
- *      --sys-top / --sys-bottom，布局据此让内容避让系统栏；
- *   3. 主题切换时刷新系统栏图标明暗。
- *
- * 桌面端 / 非 Android：命令是 no-op 且恒返回 {0,0}，无任何副作用。
+ * 原生侧把系统栏固定为透明 + edge-to-edge，这里只负责三件事：
+ * 切换显隐、把占用高度同步为 :root 上的 --sys-top / --sys-bottom、
+ * 主题切换时刷新图标明暗。桌面端 / 非 Android：命令是 no-op 且恒返回 {0,0}。
  */
 const IS_ANDROID = /Android/i.test(navigator.userAgent);
 

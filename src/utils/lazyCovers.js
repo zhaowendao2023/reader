@@ -1,21 +1,12 @@
-// 封面懒加载 composable：模块级共享一个 IntersectionObserver，
-// Home / Display / FileBrowser / SearchPage 不再各自创建/销毁观察器、
-// 各自维护 observedCovers 集合，统一收敛到这里。
+// 封面懒加载 composable：模块级共享一个 IntersectionObserver，各列表页不再各自
+// 创建观察器与 observedCovers 集合。回调按节点查 handler（WeakMap），命中可视区即
+// 入队封面提取（browserCache.enqueueCover）；页面切换时只摘除本实例观察的节点。
 //
-// 观察器回调按节点查 handler（WeakMap），命中可视区即入队封面提取
-// （browserCache.enqueueCover）。页面切换/数据刷新时只摘除本实例观察的
-// 节点，避免旧页面节点残留在观察器里反复回调。
-//
-// 防漏加载设计（修复「移动端中间连排封面不加载，直接往下加载」）：
-// 1) 节点在封面真正加载完成前保持被观察。enqueueCover 可能因「提取中 /
-//    冷却中 / 已在队列」静默拒绝本次入队，旧实现命中即 unobserve，
-//    会让这些封面在本次页面会话里永远失去第二次入队机会——同批入队的
-//    俩封面同时竞争磁盘、同时超时/失败，就恰好缺俩，下面的继续加载。
-// 2) 冷却中的节点登记一个定时重试：冷却结束后 unobserve+observe 强制
-//    IO 立即重算相交状态，命中即可再次入队。
-// 3) 模块级兜底重扫：周期性对仍缺封面的节点做 unobserve+observe。
-//    治疗 content-visibility:auto 估算几何在快速滚动下漏触发 IO
-//    （目标一直停在可视区、不再有滚动事件触发）的静止失败。
+// 防漏加载（移动端表现为中间连排封面不加载）：
+// 1) 节点在封面真正加载完成前保持被观察——enqueueCover 会因「提取中/冷却中/已在
+//    队列」静默拒绝，命中即 unobserve 会让它失去第二次入队机会。
+// 2) 冷却中的节点登记定时重试：冷却结束 unobserve+observe 强制 IO 重算相交。
+// 3) 周期性兜底重扫，治疗 content-visibility:auto 几何估算在快速滚动下漏触发 IO。
 import { nextTick, onScopeDispose } from "vue";
 import {
   enqueueCover,

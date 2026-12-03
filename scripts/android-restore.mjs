@@ -1,12 +1,10 @@
 #!/usr/bin/env node
 // 把版本库内的 Android 原生层片段合入 `src-tauri/gen/android`。
 //
-// 背景：`src-tauri/gen/` 被 `.gitignore` 忽略，`tauri android init` 生成的
-// 是原版 Tauri 工程，没有我们的 Kotlin 插件、清单权限和 ExoPlayer 依赖。
-// 这些片段的唯一真源在 `src-tauri/android/`，这个脚本负责把它们落回生成目录。
+// `src-tauri/gen/` 被 `.gitignore` 忽略，`tauri android init` 生成的只是原版 Tauri
+// 骨架；Kotlin 插件、清单权限与 ExoPlayer 依赖的真源在 `src-tauri/android/`。
 //
-// 用法：`pnpm tauri android init` 之后执行 `pnpm android:restore`。
-// 幂等：已经就位的部分不重复写入，只报告实际改动。
+// 用法：`pnpm tauri android init` 之后执行 `pnpm android:restore`。幂等：只报告实际改动。
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";

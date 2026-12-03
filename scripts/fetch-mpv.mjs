@@ -21,7 +21,7 @@ const ARCHIVE_NAME = 'mpv-dev-lgpl-x86_64-20261126-git-1eab28e7b5.7z';
 const ARCHIVE_SHA256 = '11a3542196c377fc2e8a1e9aa86acfd3b82ed2b738d057c238bd93e39d4847e9';
 const DLL_SHA256 = '483a40e44c163984afb18155af5a1dfcdbb3bb462626362fd40dfbb251e2575e';
 
-// 国内网络直连 github.com / gh-proxy 常常超时，把实测可用的镜像放在前面，直连兜底。
+// 国内直连 github.com / gh-proxy 常超时，把可用的镜像放前面，直连兜底。
 // 单个源空闲 30s 就换下一个，避免初始化阶段长时间空等。
 const SOURCES = [
   `https://ghfast.top/https://github.com/zhongfly/mpv-winbuild/releases/download/${BUILD_TAG}/${ARCHIVE_NAME}`,

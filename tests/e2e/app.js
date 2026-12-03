@@ -19,7 +19,7 @@ export async function waitForLibrary(page) {
   );
 }
 
-// 先进主界面的漫画聚合跑一次扫描并等落库，再切到目标路由
+// 目标路由依赖扫描落库：先回主界面触发一次扫描再切过去。
 export async function visit(page, hash) {
   await boot(page);
   await page.locator(".hub-card--comic").click();

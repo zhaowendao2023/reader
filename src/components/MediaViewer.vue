@@ -129,8 +129,8 @@ let pageTimer = null;
 
 // ============ 原图直显 ============
 // displayCache 直接缓存「原图」blob URL，不做任何下采样/重编码：
-// Chrome 的 <img> 会按显示尺寸降采样解码（60MP 冷解码实测 ~18ms），
-// 放大时用 blob URL 的 fragment 变体强制按新尺寸重解码（实测 ~15ms）→ 即时清晰。
+// <img> 会按显示尺寸降采样解码，放大时用 blob URL 的 fragment 变体强制按新尺寸
+// 重解码 → 即时清晰，无需 worker 重采样。
 const imageSource = useViewerImageSource({ layers, curLayer, images, index, zoom });
 const url = computed(() => imageSource.urlFor(cur.value.baseUrl));
 const getDisplay = imageSource.getDisplay;

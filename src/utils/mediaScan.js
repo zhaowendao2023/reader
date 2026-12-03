@@ -294,9 +294,9 @@ const scanTree = async (base, favoriteName, maxDepth, rowsByKey, rowsByParent, d
     } else if (nodeAggDiffers(row, node)) dirty = true;
     // 结构一致但 mtime 索引缺失/过期（旧库 mtime 为 NULL）→ 仍需 sync 写回，
     // 否则下次扫描永远进不了 DB 快路径，每次进出都全量 readDir。
-    // 注意 row 可能为 undefined（磁盘新目录尚无索引行）：上面已置 dirty，
-    // 这里必须跳过 mtime 比较，否则读 undefined.mtime 抛 TypeError，
-    // 导致含新子目录的收藏（如 Movies/Telegram）扫描整体失败、计数归 0。
+    // row 可能为 undefined（磁盘新目录尚无索引行，上面已置 dirty）：必须跳过
+    // mtime 比较，否则读 undefined.mtime 抛 TypeError，含新子目录的收藏扫描整体
+    // 失败、计数归 0。
     if (row && row.mtime !== node.mtime) dirty = true;
   } else if (row) {
     // 磁盘上该目录已无媒体但也未见空目录本身 → 目录消失/变空，索引有残留

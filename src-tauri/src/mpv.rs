@@ -1,18 +1,13 @@
 // 动态加载 libmpv-2.dll 的嵌入层。
 //
-// 线程模型（关键）：
-//   每个 mpv 实例拥有一个专用泵线程，该线程运行 Windows 消息泵
-//   （GetMessage/TranslateMessage/DispatchMessage），并串行执行所有
-//   mpv 调用与窗口操作（CreateWindowEx / SetWindowPos / ShowWindow）。
-//   mpv 的 d3d11 渲染依赖窗口线程存在消息泵；此前用 spawn_blocking
-//   创建窗口后线程立即退出，导致画面永久丢失、EOF 卡死，这是根因。
-//   所有命令经队列派发到泵线程，保证 libmpv 与 HWND 只在线程本身上被访问。
-//   MpvPlayer 是控制器（可跨线程 Send），泵线程在 drop/释放时销毁。
+// 线程模型（关键）：每个 mpv 实例拥有专用泵线程，该线程运行 Windows 消息泵
+// （GetMessage/TranslateMessage/DispatchMessage），并串行执行所有 mpv 调用与窗口
+// 操作（CreateWindowEx / SetWindowPos / ShowWindow）。mpv 的 d3d11 渲染依赖窗口
+// 线程存在消息泵，因此 libmpv 与 HWND 只在该线程上被访问；其余线程持有 MpvPlayer
+// 控制器，命令经队列派发，泵线程在 drop/释放时销毁。
 //
-//   抓帧（mpv_grab_frame）复用独立 GrabPool（抓帧专用池）：池内每槽一个
-//   隐藏离屏实例（自带泵线程），批量提取封面时不重复创建/销毁实例与子窗口
-//   （此前每抓一帧就新建线程 + libmpv 实例，带来 DLL 加载、d3d11 swapchain、
-//   窗口创建/销毁的重复开销与窗口闪烁）。
+// 抓帧（mpv_grab_frame）复用独立 GrabPool：池内每槽一个隐藏离屏实例（自带泵线程），
+// 批量提取封面时不重复创建/销毁实例与子窗口。
 
 use tauri::{AppHandle, Manager};
 
@@ -455,7 +450,6 @@ mod imp {
                     .name("mpv-pump".to_string())
                     .spawn(move || {
                         // 泵线程需要消息队列；GetMessageW 会隐式创建。
-                        // 先执行创建任务，再进入消息循环。
                         let parent = HWND(parent_raw as *mut _);
                         let created = create_objects(parent, x, y, width, height, extra);
                         let objects = match created {
@@ -560,17 +554,16 @@ mod imp {
         /// Capture a representative frame from `path` on this hidden instance
         /// and return the PNG bytes. The instance is independent of the pool.
         ///
-        /// Each mpv call is a separate pump task so the pump thread keeps
-        /// servicing the window message loop (d3d11 rendering depends on it);
-        /// long waits happen on the caller thread between tasks.
+        /// Each mpv call is a separate pump task so the pump thread keeps servicing
+        /// the window message loop (d3d11 rendering depends on it); long waits happen
+        /// on the caller thread between tasks.
         ///
         /// `seek` semantics:
         /// - `None` → 10% 位置（`FRAME_SEEK_RATIO`，封面默认策略）；
         /// - `Some(s > 0.01)` → 显式 seek 到该秒数后截图；
-        /// - `Some(s ≤ 0.01)` → **首帧快速路径**：`load_paused` 后第一帧已
-        ///   解码就绪，跳过 seek→settle 整段（长视频深 seek 是最耗时部分），
-        ///   只等 VO 呈现后直接截图；若首帧是黑场/纯色（PNG 体积极小），
-        ///   自动回退到 `FIRST_FRAME_FALLBACK_SEEK` 采样，避免封面全黑。
+        /// - `Some(s ≤ 0.01)` → **首帧快速路径**：`load_paused` 后第一帧已解码就绪，
+        ///   跳过 seek→settle 整段（长视频深 seek 最耗时），只等 VO 呈现后截图；
+        ///   若首帧是黑场/纯色（PNG 体积极小），回退到 `FIRST_FRAME_FALLBACK_SEEK` 采样。
         pub fn grab_frame(&self, path: &str, seek: Option<f64>) -> Result<Vec<u8>, String> {
             let path = path.to_string();
             self.pump(move |o| o.load_paused(&path))?;
@@ -835,7 +828,6 @@ mod imp {
         const STATE_SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
         let mut last_sample = std::time::Instant::now() - STATE_SAMPLE_INTERVAL;
         loop {
-            // 先执行队列中的任务
             let mut ran_task = false;
             loop {
                 let task = queue.lock().unwrap().pop_front();

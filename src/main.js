@@ -13,17 +13,9 @@ app.use(router)
 app.mount('#app');
 
 /* ===== Android 系统返回键 =====
- * MainActivity 已把实体返回键和 Android 13+ 预测性返回手势都转发到这里。
- *
- * 原始缺陷：模板生成的 WryActivity 在 WebView canGoBack() 为 false 时直接
- * finish() 退出整个 App；而本应用是 hash 路由 SPA，WebView 原生历史不可靠，
- * 且预测性返回手势根本不走 onKeyDown，导致在子页面按返回就直接退出软件。
- *
- * 这里由 Vue Router 判断：
- *   - 主界面（/）→ 返回 "exit" 让原生真正退出；
- *   - 其它顶层页（收藏/文件夹/搜索/标签/设置）→ 回主界面；
- *   - 子页面（阅读/视频/图集等）→ 沿显式维护的路由栈回退。
- * 不依赖 WebView 原生历史，所以回退行为与页面栈严格一致。
+ * MainActivity 把实体返回键和 Android 13+ 预测性返回都转发到这里。本应用是 hash
+ * 路由 SPA，WebView 原生历史不可靠，返回目标由 Vue Router 路由栈判定：
+ *   主界面（/）→ 返回 "exit" 让原生退出；其它顶层页 → 回主界面；子页面 → 沿路由栈回退。
  */
 const TOP_PAGES = new Set(['/', '/shelf', '/browse', '/search', '/tags', '/settings']);
 const backStack = [];

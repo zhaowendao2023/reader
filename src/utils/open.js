@@ -1,12 +1,8 @@
-// 条目打开路由的唯一入口：Header 下拉、Home、收藏、文件浏览、搜索、标签、
-// 图集页都从这里进阅读/播放/看图/聚合页，避免每个页面自己算 id 和拼 query。
+// 条目打开路由的唯一入口：各页面都从这里进阅读/播放/看图/聚合页，不自己算 id、拼 query。
 //
 // item 可以是后端 ItemRow，也可以是页面节点（{ pathKey|key|path, name, kind, ext }）。
-// 各页面的差异只体现在 options：
-//   dir      目录上下文（视频/图片/图集页需要）
-//   playlist 视频是否构建播放列表（=1）
-//   back/q   返回来源页（"shelf" | "search" | "tags" …）与搜索词
-//   from     文件浏览器来源目录
+// options 承载页面差异：dir 目录上下文（视频/图片/图集页）；playlist 是否构建播放列表；
+// back/q 返回来源页（"shelf" | "search" | "tags" …）与搜索词；from 文件浏览器来源目录。
 import router from "../router/index";
 import { canonKey, itemId } from "./itemKey";
 

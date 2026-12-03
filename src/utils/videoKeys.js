@@ -1,8 +1,7 @@
 // 播放页键盘层：桌面快捷键，以及「按住右方向键」这条桌面版长按加速路径。
 //
-// 从 VideoPlayer.vue 抽出：它是唯一不经过触屏手势层的加速入口，却要和手势共享
-// 同一对 begin/endPressSpeed；另外 keyup 在窗口失焦时收不到，必须自带兜底恢复。
-// 本模块只处理按键语义，播放动作全部经注入的回调。
+// 它与触屏手势共用同一对 begin/endPressSpeed；keyup 在窗口失焦时收不到，自带兜底
+// 恢复。本模块只处理按键语义，播放动作全部经注入的回调。
 
 const NO_BOOST = false;
 
@@ -43,9 +42,15 @@ export const usePlayerKeys = ({
   };
 
   // 输入框内不抢占按键：搜索框、标签重命名等控件要能正常打字。
+  // 只认文本类输入：播放页的时间/音量是 range 控件，点过一次就会拿走焦点，
+  // 若把整个 <input> 都算成输入框，空格与方向键会退回 range 的 0.1 秒微调。
+  const TEXT_INPUT_TYPES = new Set(["text", "search", "email", "number", "password", "tel", "url"]);
   const isEditableTarget = (e) => {
-    const tag = (e.target?.tagName || "").toLowerCase();
-    return tag === "input" || tag === "textarea" || e.target?.isContentEditable;
+    const el = e.target;
+    const tag = (el?.tagName || "").toLowerCase();
+    if (tag === "textarea" || el?.isContentEditable) return true;
+    if (tag !== "input") return false;
+    return TEXT_INPUT_TYPES.has(String(el.type || "text").toLowerCase());
   };
 
   const onKey = (e) => {

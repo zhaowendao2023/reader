@@ -41,16 +41,15 @@ struct CoverCacheEntry {
 
 /// 批量读取磁盘封面缓存：一次 IPC 并行读完 N 个 cover-cache/v<version>/<id>/<file>。
 ///
-/// 为什么：热路径每个封面要打两次 plugin-fs IPC（stat 源文件 + readFile 缓存），
-/// Android WebView 的 bridge 每次往返固定 ~90ms，批量后摊到 ~1/24 次。
+/// 热路径每个封面要打两次 plugin-fs IPC（stat 源文件 + readFile 缓存），Android
+/// WebView 的 bridge 每次往返固定开销大，批量后摊薄到可忽略。
 ///
 /// 返回原始二进制（tauri::ipc::Response），格式为长度前缀拼接：
 ///   [u32 LE len0][bytes0][u32 LE len1][bytes1]...
 ///   缺失条目 len = 0xFFFFFFFF 占位。JS 拿到 ArrayBuffer 按 len 切分即得各封面字节。
 ///
-/// 备注：源文件 stat 仍走 JS 端缓存 cachedStat（60s TTL）——它要返回给
-/// matchesMeta 做 mtime/size 校验，塞进二进制 payload 会破坏切分、塞 JSON 会
-/// 多一次往返；且批量后 IPC 已近 0，stat 非瓶颈。本命令只负责读文件。
+/// 源文件 stat 仍走 JS 端 cachedStat（60s TTL）：它要返回给 matchesMeta 做 mtime/size
+/// 校验，塞进二进制 payload 会破坏切分、塞 JSON 会多一次往返；批量后 stat 非瓶颈。
 #[tauri::command]
 async fn read_cover_cache_batch(
     app: tauri::AppHandle,

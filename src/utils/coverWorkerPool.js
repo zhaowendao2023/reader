@@ -1,13 +1,9 @@
-// 封面/放映图共用的缩略 Worker 池（模块级共享）：
-// 解码/缩放/编码全部在 Worker 里完成——浏览器原生 SIMD 解码
-// （比任何纯 Rust 解码器快），且完全离开 JS 主线程。
-// 图包页封面（600px）与放映器大图下采样（≤4096px）复用同一批 Worker；
-// 字节经 transferable 零拷贝往返。
+// 封面/放映图共用的缩略 Worker 池（模块级共享）：解码/缩放/编码全在 Worker 里，
+// 用浏览器原生 SIMD 解码并完全离开 JS 主线程。图包页封面（600px）与放映器大图
+// 下采样（≤4096px）复用同一批 Worker，字节经 transferable 零拷贝往返。
 //
-// 使用：const { blob, width, height } = await workerDownscale(bytes, mime, maxEdge, fmt)
-// maxEdge = 目标长边（≤maxEdge 的图不会被放大，只会按比例缩小）。
-// fmt = 'jpeg' | 'webp'（默认 webp）。封面缩略图用 'jpeg'：真机实测
-// WebView 解 600px JPEG 比 WebP 快 ~3.3x，且体积相当。
+// const { blob, width, height } = await workerDownscale(bytes, mime, maxEdge, fmt)
+// maxEdge = 目标长边（不放大，只按比例缩小）；fmt = 'jpeg' | 'webp'，封面用 'jpeg'。
 
 import { recordTiming } from "./coverTiming";
 

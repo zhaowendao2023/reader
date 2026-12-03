@@ -28,6 +28,7 @@ const isAndroid = computed(() => booksStore.platform === "android");
 const vcmd = (name) => (isAndroid.value ? `video_${name}` : `mpv_${name}`);
 
 const stage = ref(null);
+const plList = ref(null);
 const hole = reactive({ x: 0, y: 0, w: 0, h: 0 });
 const playlistOpen = ref(false);
 const chromeVisible = ref(true);
@@ -36,12 +37,16 @@ const fullscreen = ref(false);
 const dragPos = ref(null);
 const volumeOpen = ref(false);
 const speedOpen = ref(false);
+// 顶部提示气泡（错误、续播）与进度条悬停位置，都在本组件内闭环，不下沉到会话层。
+const toast = ref(null);
+const seekHover = ref(null);
 
 let timer = null;
 let idleTimer = null;
 let chromeResizeTimer = null;
 let resizeRaf = null;
 let stageObserver = null;
+let toastTimer = null;
 
 const hud = usePlaybackHud();
 const playbackHud = hud.playbackHud;
@@ -82,6 +87,9 @@ function pokeChrome() {
   clearTimeout(chromeResizeTimer);
   chromeResizeTimer = setTimeout(onResize, 360);
   idleTimer = setTimeout(() => {
+    // 暂停与播完都保持控制栏：用户下一步是点播放或换集，套用播放中的 3 秒规则
+    // 会让画面变成一块找不到按钮的黑屏。
+    if (state.value?.paused || endedPlayback.value) return;
     if (!playlistOpen.value && !volumeOpen.value && !speedOpen.value) {
       chromeVisible.value = false;
       clearTimeout(chromeResizeTimer);
@@ -100,6 +108,12 @@ const session = useVideoSession({
   isLongPressing: () => gestures.pressSpeed.active,
   speedSetting: () => settings.videoPlaybackSpeed,
   saveSpeedSetting: (speed) => settings.setVideoPlaybackSpeed(speed),
+  onResumed: (position) =>
+    showToast(`已从上回 ${fmt(position)} 续播`, {
+      actionLabel: "从头播放",
+      action: () => replayFromStart(),
+      ttl: 9000,
+    }),
 });
 
 const {
@@ -133,6 +147,68 @@ const {
   toggleMute,
 } = session;
 
+/* ===== 顶部气泡：错误与续播共用 ===== */
+// 会话层只说「该说什么」，这里统一决定「怎么显示」：错误不再挤进按钮行，
+// 后端原文由 videoSession 的 reportFailure 打进控制台，界面只留能看懂的中文短句。
+function showToast(text, { actionLabel = "", action = null, ttl = 4200 } = {}) {
+  clearTimeout(toastTimer);
+  toast.value = { text, actionLabel, action };
+  if (ttl > 0) toastTimer = setTimeout(() => (toast.value = null), ttl);
+}
+
+function dismissToast() {
+  clearTimeout(toastTimer);
+  toast.value = null;
+}
+
+watch(error, (message) => {
+  if (message) showToast(message);
+});
+
+/* ===== 结束态：单集播完给一个重播入口 ===== */
+// 播放列表结束时由会话自动续下一集，这里排除掉它，避免结束卡片在续集前闪一下。
+const endedPlayback = computed(() => {
+  const s = state.value;
+  if (!s || !s.duration || files.value.length > 1) return false;
+  return !s.playing && !s.paused && s.position >= s.duration - 0.75;
+});
+
+const replayFromStart = async () => {
+  dismissToast();
+  const applied = await seekTo(0);
+  if (applied != null) void saveNow();
+};
+
+/* ===== 进度条悬停时间气泡 ===== */
+const seekTip = computed(() => {
+  const percent = seekHover.value;
+  const duration = state.value?.duration || 0;
+  if (percent == null || duration <= 0) return null;
+  const at = dragPos.value ?? (percent / 100) * duration;
+  // 两端各留 6% 的余量：气泡贴着窗口边缘会被裁掉一半。
+  return { left: Math.min(94, Math.max(6, percent)), time: fmt(at) };
+});
+
+const onSeekHover = (e) => {
+  if (!state.value?.duration) return;
+  const r = e.currentTarget?.getBoundingClientRect?.();
+  if (!r?.width) return;
+  seekHover.value = Math.max(0, Math.min(100, ((e.clientX - r.left) / r.width) * 100));
+};
+
+const clearSeekHover = () => {
+  seekHover.value = null;
+};
+
+/* ===== 播放列表：打开时把当前集带进视野 ===== */
+const bringActiveIntoView = () => {
+  const row = plList.value?.querySelector(".pl-item.active");
+  if (row) row.scrollIntoView({ block: "center", behavior: "instant" });
+};
+
+watch(index, () => {
+  if (playlistOpen.value) nextTick(bringActiveIntoView);
+});
 
 const fileName = computed(() => {
   const p = currentFile.value;
@@ -206,7 +282,10 @@ const consumeTap = () => {
 };
 
 const commitBrightness = (value) => {
-  invoke(vcmd("set_screen_brightness"), { brightness: value }).catch((e) => (error.value = String(e)));
+  invoke(vcmd("set_screen_brightness"), { brightness: value }).catch((e) => {
+    console.error("[video] 亮度调节失败", e);
+    error.value = "亮度调节失败";
+  });
 };
 
 /* ===== 触屏手势（见 utils/videoGestures）===== */
@@ -282,7 +361,10 @@ function onResize() {
     resizeRaf = null;
     syncHole();
     if (!currentFile.value) return;
-    invoke(vcmd("set_bounds"), { id: 0, ...rect() }).catch((e) => (error.value = String(e)));
+    invoke(vcmd("set_bounds"), { id: 0, ...rect() }).catch((e) => {
+      console.error("[video] 画面尺寸同步失败", e);
+      error.value = "画面尺寸同步失败";
+    });
   });
 }
 
@@ -310,6 +392,8 @@ const togglePlaylist = async () => {
   }
   pokeChrome();
   await nextTick();
+  // 面板刚展开时列表还没有可视高度，滚动要在这一帧之后做。
+  if (playlistOpen.value) bringActiveIntoView();
   setTimeout(onResize, 380);
 };
 
@@ -408,6 +492,7 @@ onUnmounted(() => {
   clearInterval(timer);
   clearTimeout(idleTimer);
   clearTimeout(chromeResizeTimer);
+  clearTimeout(toastTimer);
   gestures.dispose();
   keys.dispose();
   hud.hide();
@@ -457,6 +542,16 @@ onUnmounted(() => {
       </div>
     </header>
 
+    <!-- 顶部气泡：错误与续播提示，替代原来挤在按钮行里的红字 -->
+    <transition name="hud">
+      <div v-if="toast" class="player-toast" role="status" @click="dismissToast">
+        <span class="toast-text">{{ toast.text }}</span>
+        <button v-if="toast.actionLabel" class="toast-action" @click.stop="toast.action?.()">
+          {{ toast.actionLabel }}
+        </button>
+      </div>
+    </transition>
+
     <div class="stage-row">
       <div
         ref="stage"
@@ -474,11 +569,19 @@ onUnmounted(() => {
         </div>
         <div v-else-if="!currentFile" class="stage-note">{{ error || "未找到视频文件" }}</div>
         <div v-else-if="!state" class="stage-note">等待画面信号</div>
-        <div v-else-if="!state.playing && !state.paused && !state.duration" class="stage-note">
-          {{ error || "播放已结束" }}
-        </div>
       </div>
     </div>
+
+    <!-- 结束态：单集播完给出口，播放列表仍由会话自动续集 -->
+    <transition name="hud">
+      <div v-if="endedPlayback" class="end-card" @click.stop>
+        <span class="end-title">播放结束</span>
+        <div class="end-actions">
+          <button class="end-btn" @click="replayFromStart">重播</button>
+          <button class="end-btn" @click="goBack">返回列表</button>
+        </div>
+      </div>
+    </transition>
 
     <!-- 统一播放 HUD：进退、播放、倍速、亮度与音量 -->
     <transition name="hud">
@@ -519,25 +622,32 @@ onUnmounted(() => {
 
         <div class="bar-progress">
           <span class="seek-time mono">{{ state ? fmt(dragPos ?? state.position) : "--:--" }}</span>
-          <input
-            v-if="state"
-            type="range"
-            class="seek"
-            :min="0"
-            :max="state.duration || 0"
-            :value="dragPos ?? state.position"
-            step="0.1"
-            :style="{ '--fill': seekFill + '%' }"
-            @input="dragPos = Number($event.target.value)"
-            @change="commitSeek"
-            @pointerup="commitSeek"
-            @keyup="commitSeek"
-          />
+          <div class="seek-wrap">
+            <input
+              v-if="state"
+              type="range"
+              class="seek"
+              :min="0"
+              :max="state.duration || 0"
+              :value="dragPos ?? state.position"
+              step="0.1"
+              :style="{ '--fill': seekFill + '%' }"
+              @input="dragPos = Number($event.target.value)"
+              @change="commitSeek"
+              @pointerdown="onSeekHover"
+              @pointermove="onSeekHover"
+              @pointerleave="clearSeekHover"
+              @pointerup="commitSeek"
+              @keyup="commitSeek"
+            />
+            <span v-if="seekTip" class="seek-tip mono" :style="{ left: seekTip.left + '%' }" aria-hidden="true">
+              {{ seekTip.time }}
+            </span>
+          </div>
           <span class="seek-time mono dur">{{ state ? fmt(state.duration) : "--:--" }}</span>
         </div>
 
         <div class="bar-side">
-          <span v-if="error" class="bar-err">{{ error }}</span>
           <div class="speed-wrap">
             <button
               class="bar-btn speed-btn mono"
@@ -564,7 +674,13 @@ onUnmounted(() => {
               <Icon :id="volumeIcon" :size="20" />
             </button>
             <div v-if="volumeOpen" class="volume-pop" @pointerdown.stop>
-              <span class="volume-num mono">{{ volume }}</span>
+              <button
+                class="volume-mute"
+                :title="volume === 0 ? '取消静音' : '静音'"
+                @click="toggleMute"
+              >
+                <Icon :id="volumeIcon" :size="16" />
+              </button>
               <div class="volume-slider-box">
                 <input
                   type="range"
@@ -577,6 +693,7 @@ onUnmounted(() => {
                   @input="onVolumeInput"
                 />
               </div>
+              <span class="volume-num mono">{{ volume }}</span>
             </div>
           </div>
           <button class="bar-btn" :title="fullscreen ? '退出全屏' : '全屏'" @click="toggleFullscreen">
@@ -606,7 +723,7 @@ onUnmounted(() => {
           <Icon id="x" :size="18" />
         </button>
       </div>
-      <ul class="pl-list">
+      <ul ref="plList" class="pl-list">
         <li
           v-for="(f, i) in files"
           :key="f.path"
@@ -625,6 +742,7 @@ onUnmounted(() => {
             decoding="async"
           />
           <span class="pl-name">{{ f.name }}</span>
+          <span v-if="f.position > 5 && i !== index" class="pl-watch mono">{{ fmt(f.position) }}</span>
           <Icon v-if="i === index" id="play" :size="13" class="pl-play" />
         </li>
       </ul>

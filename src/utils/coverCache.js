@@ -1,9 +1,7 @@
 // 封面磁盘缓存：内存 URL 缓存 + 磁盘缩略图（jpeg/webp + index.json）+ 批量读取。
 //
-// 这里只负责「已经拿到封面字节之后」的存取，不关心封面从哪来
-// （漫画开包、视频抓帧、图片缩放都在 coverExtract.js）。分层的原因：
-// 缓存目录格式、批量 IPC 与清单写入的兼容逻辑改动频繁（缓存版本升级、Android
-// bridge 优化），而各类媒体的提取方式相对独立，混在一个文件里时改缓存会动到提取。
+// 只管「已经拿到封面字节之后」的存取；漫画开包、视频抓帧、图片缩放都在
+// coverExtract.js。缓存格式与批量 IPC 改动频繁，提取方式相对独立，不要合并。
 import {
   remove,
   mkdir,
@@ -34,10 +32,8 @@ const LEGACY_V4_COVER_DIR = 'cover-cache/v4'
 // 600 长边（424 宽）在 150% 屏上覆盖 ~283px 卡片、在 100% 屏上覆盖 ~424px 卡片，
 // 像素量仅 400 的 2.25 倍（缓存约翻倍）；800 只对 200% 缩放 + 最宽卡片有必要。
 export const THUMB_MAX_EDGE = 600
-// v5 起缓存缩略图改用 JPEG：真机实测 WebView 解码 600px 时
-// JPEG（libjpeg-turbo SIMD）比 WebP 快 ~3.3x（webp 4.9~8.1ms vs jpeg 1.3~2.3ms），
-// 且 600px 下两者体积几乎相等（42~84KB vs 44~78KB），无大小代价。
-// 热路径每次封面解码省 ~4ms，滚动时主线程解码卡顿明显减少。
+// v5 起缓存缩略图改用 JPEG：600px 下解码比 WebP 快（libjpeg-turbo SIMD），
+// 体积几乎相等、无大小代价；热路径每次解码更省，滚动时主线程卡顿明显减少。
 const JPEG_QUALITY = 0.85
 
 // 内存 URL 缓存与同 key 提取去重表。bookData.getCover 要在提取前查这两个表，
@@ -348,10 +344,9 @@ export const saveDiskCover = async (path, blob) => {
   await mkdir(dir, { baseDir, recursive: true })
   // Rust 已出封面缩略图（webp 小图）的直接落盘，不在 JS 二次解码/编码；
   // 其余（漫画封面、gif、安卓 PNG 帧等）走 canvas 缩放重编码。
-  // 阈值必须收紧到「真·缩略图」尺寸：漫画 CBZ 里的整页 webp 常达几百 KB，
-  // 若原样落盘，磁盘缓存会存满整页大图——回读慢（设备实测峰值 554ms）、
-  // 解码重、占内存，移动端滚动时封面弹入明显卡顿。>100KB 的 webp 一律
-  // 走 worker 缩到 THUMB_MAX_EDGE（600px）再落盘。
+  // 阈值必须收紧到「真·缩略图」尺寸：漫画 CBZ 里的整页 webp 常达几百 KB，原样
+  // 落盘会让磁盘缓存存满整页大图——回读慢、解码重、占内存，移动端滚动卡顿。
+  // >100KB 的 webp 一律走 worker 缩到 THUMB_MAX_EDGE（600px）再落盘。
   const PRE_THUMB_MAX_BYTES = 100 * 1024
   const preThumbed = blob.type === "image/webp" && blob.size < PRE_THUMB_MAX_BYTES
   let thumb = null

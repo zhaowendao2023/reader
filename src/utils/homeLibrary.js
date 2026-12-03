@@ -1,8 +1,7 @@
 // 主界面的库视图装配：扫描收藏夹 → 写回索引 → 从索引行重建「漫画 / 影视 / 分组」三层列表。
 //
-// 从 Home.vue 抽出：冷路径（空库、索引未初始化、读取失败）与热路径（直接读 SQLite）
-// 是同一份视图模型的两种来源，和 hub 卡片、右键菜单、滚动快照混在一个 SFC 里时，
-// 改任何一步展开语义都要先在模板噪音里找回它。本模块不碰 DOM，也不管封面与滚动。
+// 冷路径（空库、索引未初始化、读取失败）与热路径（直接读 SQLite）是同一份视图模型的
+// 两种来源，视图重建只有这里一份。本模块不碰 DOM，也不管封面与滚动。
 import { ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { canonKey, libraryVersion } from "../store/browserCache";
@@ -39,8 +38,8 @@ export const useHomeLibrary = ({ favoriteDirs, freezeScroll, restoreScroll, obse
         })
       )
     );
-    // 这里只重建视图，不向上抛：scanAll 也是 load 失败后的兜底路径，
-    // 再抛会让兜底本身变成未捕获的 rejection。
+    // 只重建视图，不向上抛：scanAll 也是 load 失败后的兜底路径，再抛会让兜底
+    // 本身变成未捕获的 rejection。
     try {
       applyLibrary(await invoke("list_items"));
     } catch (error) {

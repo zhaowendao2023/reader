@@ -1,17 +1,16 @@
-// 播放页触屏手势与单击/双击仲裁：横滑进度、左半屏亮度、右半屏音量、
-// 长按临时倍速，以及「手势后抑制误触」「双击窗口内跳过第二击」两条抑制规则。
+// 播放页触屏手势与单击/双击仲裁：横滑进度、左半屏亮度、右半屏音量、长按临时倍速，
+// 以及「手势后抑制误触」「双击窗口内跳过第二击」两条抑制规则。
 //
-// 从 VideoPlayer.vue 抽出：临时倍速有两个入口（触屏长按 / 键盘按住右方向键），
-// 两条路径共用同一对 begin/end，散在 SFC 里时改动档位规则要同时摸两处。
-// 本模块不碰播放状态和窗口命令，全部经注入的 api 回调。
+// 长按倍速与键盘入口共用同一对 begin/end（见 videoKeys）；本模块不碰播放状态和
+// 窗口命令，全部经注入的 api 回调。
 import { reactive, ref } from "vue";
 import { fmt } from "./videoSession";
 
 const TOUCH_MOVE_THRESHOLD = 12;
 // 方向判定要求主轴位移达到副轴的 1.2 倍：斜着滑不会一上来就抖动换向。
 const TOUCH_DIRECTION_RATIO = 1.2;
-// 长按阈值取国内播放器实测区间（B 站约 300ms、华为 UX 标准 400-650ms）的偏快档，
-// 按住触发倍速时不会先愣一下。键盘「按住右方向键」用同一个阈值。
+// 长按阈值取国内播放器（B 站约 300ms、华为 UX 标准 400-650ms）的偏快档，
+// 按住触发倍速时不会先愣一下；键盘「按住右方向键」共用该阈值。
 export const LONG_PRESS_MS = 350;
 // 双击判定窗口：首击立即生效，窗口内的第二击交给 dblclick 合并处理。
 const DOUBLE_TAP_MS = 300;
@@ -313,8 +312,8 @@ export const usePlaybackGestures = ({
 
   const onStageDblClick = (e) => {
     if (gestureSuppressed()) return;
-    // 仅当第二击被跳过时才需要抵消首击：慢速双击两击都已生效，净效果已归零。
-    // 先撤销再清状态：撤销依赖页面侧记录的首击前暂停态。
+    // 仅当第二击被跳过时才需要抵消首击（慢速双击两击都已生效，净效果已归零）；
+    // 撤销必须在清状态之前，它依赖页面侧记录的首击前暂停态。
     if (secondTapSuppressed) undoTap();
     resetTapState();
     const r = stage.value?.getBoundingClientRect();

@@ -72,11 +72,9 @@ const KIND_TIMEOUT_MS = {
 };
 const timeoutFor = (kind) => KIND_TIMEOUT_MS[kind] || EXTRACT_TIMEOUT_MS;
 
-// 后台封面预加载：列表出现后按 DOM 顺序持续推进，直到全部封面入队。
-// 并发数和批处理间隔仍然把磁盘/CPU 占用限制在后台档位；
-// 滚动时可见区域仍会通过 enqueueCover(key, true) 插队到前台。
-// 批越大、间隔越紧，入队越快——移动端 requestIdleCallback 常被 UI 线程
-// 饿死，实测 8 本/批 × 100ms timeout 时整页 489 本要 ~10s 才入完队。
+// 后台封面预加载：列表出现后按 DOM 顺序持续推进，直到全部封面入队。并发数与
+// 批间隔限制在后台档位，滚动时可见区域仍经 enqueueCover(key, true) 插队到前台。
+// 移动端 requestIdleCallback 常被 UI 线程饿死，批次与间隔需偏激进。
 const PREFETCH_BATCH = 16;
 const PREFETCH_INTERVAL_MS = 30;
 
@@ -144,9 +142,9 @@ export const prefetchCovers = (entries) => {
 const runExtract = async (key, kind) => {
   const nk = canonKey(key);
   const t0 = performance.now();
-  // 这里必须把 reject 也变成正常结果。之前 getCover() 一旦因权限、损坏压缩包
-  // 或 Android 文件读取短暂失败而 reject，runExtract 会在 finally 之前中断，
-  // extractActive 中的槽位永远不释放；累计到并发上限后，后续封面只能等刷新重置。
+  // 必须把 reject 也变成正常结果：getCover() 因权限、损坏压缩包或文件读取失败而
+  // reject 时，runExtract 会在 finally 之前中断，extractActive 槽位永不释放，累计
+  // 到并发上限后后续封面只能等刷新重置。
   const extract = Promise.resolve().then(() => getCover(key, kind));
   let released = false;
   const release = () => {

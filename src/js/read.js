@@ -135,15 +135,11 @@ const buildZipLoader = async (path, options = {}) => {
   }
 }
 
-// 按 path 单例化 zip 解析结果（引用计数 + 空闲延迟释放）：
-// 大 CBZ（几千条目）的 central directory 只解析一次，同一路径的多位持有者
-// （阅读页 getComic、封面提取 getBookCover）共享文件句柄与 entries/map，
-// 避免每次开书重读目录、重建 Map。ZipReader 的 Entry.getData 闭包绑定到
-// 同一个 reader，共享天然成立；TauriRangeReader._lock 把 seek/read 串行化，
-// 多持有者并发读取同一个文件句柄也是安全的。
-// 引用计数归零后延迟 ZIP_CACHE_IDLE_MS 才真正关闭文件：覆盖「阅读页 → 列表
-// → 再打开同一本」的复用窗口；窗口内再次打开直接命中缓存，命中时取消定时器。
-// options.cache 未开启时行为与原实现一致（EPUB 等暂不共享）。
+// 按 path 单例化 zip 解析结果（引用计数 + 空闲延迟释放）：大 CBZ 的 central
+// directory 只解析一次，阅读页与封面提取共享同一个 reader；TauriRangeReader 把
+// seek/read 串行化，多持有者并发读同一句柄安全。计数归零后延迟 ZIP_CACHE_IDLE_MS
+// 才真正关闭文件，覆盖「阅读页 → 列表 → 再打开」的复用窗口；options.cache 未开启
+// 时行为与原实现一致（EPUB 等暂不共享）。
 const ZIP_CACHE_IDLE_MS = 60_000
 const ZIP_CACHE_MAX = 32 // 缓存项上限：防止大批量封面预取时句柄堆积
 const zipLoaderCache = new Map() // key -> { refs, loader, timer, promise, close }

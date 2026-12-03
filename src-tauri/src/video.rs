@@ -1,18 +1,13 @@
 //! Android 原生视频播放 + 封面抓帧命令层。
 //!
-//! 镜像桌面端 `mpv_*` 命令的语义（play/set_bounds/pause/seek/volume/speed/
-//! stop/release/get_state/grab_frame），让前端 `VideoPlayer.vue` 与
-//! `bookData.js` 只需按 platform 切换命令前缀即可复用全部 UI 与轮询逻辑。
+//! 镜像桌面端 `mpv_*` 的语义（play/set_bounds/pause/seek/volume/speed/stop/release/
+//! get_state/grab_frame），前端按 platform 切命令前缀即可复用全部 UI 与轮询逻辑。
+//! 每个命令经 `PluginHandle` 桥接到 Kotlin `VideoPlugin`（ExoPlayer 池 + TextureView
+//! 叠加 + 状态缓存 + MediaMetadataRetriever 抓帧）；非 Android 平台不会调用，部分命令
+//! 返回默认值、部分返回 `Err("video is Android-only")`。
 //!
-//! 实现：每个命令经 `PluginHandle` 桥接到 Kotlin `VideoPlugin`（ExoPlayer 池 +
-//! TextureView 叠加 + 状态缓存 + MediaMetadataRetriever 抓帧）。非 Android
-//! 平台由前端按前缀分流不会调用；作为兜底，部分命令返回默认值、部分返回
-//! `Err("video is Android-only")`。
-//!
-//! 命令层统一走 `android_call!` + `mobile_call`：每个命令都要维护
-//! Android/非 Android 两套 cfg 分支，且 Android 分支的 `run_mobile_plugin`
-//! 取值/映射/错误转换逐字相同；集中一处后新增命令只需写 payload 与兜底值，
-//! 不会出现只改一侧 cfg 分支、另一侧悄悄漂移的情况。
+//! 命令层统一走 `android_call!` + `mobile_call`：Android/非 Android 两套 cfg 分支的
+//! 取值、映射与错误转换只在那一处，新增命令只写 payload 与兜底值。
 
 use tauri::AppHandle;
 #[cfg(target_os = "android")]

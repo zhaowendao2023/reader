@@ -382,10 +382,10 @@
 }
 
 .pl-thumb {
-  width: 40px;
-  height: 56px;
+  width: 64px;
+  height: 36px;
   flex-shrink: 0;
-  border-radius: 8px;
+  border-radius: 6px;
   object-fit: cover;
   display: block;
   background: rgba(255, 255, 255, 0.06);
@@ -398,6 +398,14 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 行内「已看到哪」：只显示续播落点，非当前集才出现，避免和播放图标挤在一起 */
+.pl-watch {
+  flex-shrink: 0;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--p-text-3);
 }
 
 .pl-play {
@@ -433,26 +441,58 @@
   gap: 2px;
 }
 
-.seek {
+/* 命中区给 24px、轨道仍只画 4px：直接把 input 设成 4px 高时，
+   鼠标和手指都很难压中；滑块的上半边还落在元素盒之外。 */
+.seek-wrap {
+  position: relative;
   flex: 1;
-  height: 4px;
+  min-width: 0;
+  display: flex;
+}
+
+.seek-tip {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  transform: translateX(-50%);
+  padding: 3px 8px;
+  border-radius: 8px;
+  background: rgba(24, 24, 26, 0.92);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  color: #fff;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.seek {
+  width: 100%;
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
   -webkit-appearance: none;
   appearance: none;
-  border-radius: 999px;
-  background:
-    linear-gradient(
+  outline: none;
+  cursor: pointer;
+
+  &::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 999px;
+    background: linear-gradient(
       90deg,
       #fff 0%,
       #fff var(--fill, 0%),
       rgba(255, 255, 255, 0.28) var(--fill, 0%)
     );
-  outline: none;
-  cursor: pointer;
+  }
 
   &::-webkit-slider-thumb {
     -webkit-appearance: none;
     width: 12px;
     height: 12px;
+    /* 轨道 4px、滑块 12px：向上提 4px 才落回轨道中线 */
+    margin-top: -4px;
     border-radius: 50%;
     background: #fff;
     border: none;
@@ -463,6 +503,17 @@
   &:hover::-webkit-slider-thumb {
     transform: scale(1.15);
     box-shadow: 0 0 0 8px rgba(255, 255, 255, 0.16);
+  }
+
+  &::-moz-range-track {
+    height: 4px;
+    border-radius: 999px;
+    background: linear-gradient(
+      90deg,
+      #fff 0%,
+      #fff var(--fill, 0%),
+      rgba(255, 255, 255, 0.28) var(--fill, 0%)
+    );
   }
 
   &::-moz-range-thumb {
@@ -514,10 +565,11 @@
   right: 0;
   bottom: calc(100% + 10px);
   z-index: 8;
-  display: flex;
-  flex-direction: column;
+  /* 7 档竖排要 240px 高，矮窗口里会顶出屏幕并盖住进度条；两列省一半高度 */
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
   gap: 2px;
-  min-width: 86px;
+  width: 148px;
   padding: 6px;
   border-radius: 16px;
   background: var(--p-panel);
@@ -526,8 +578,8 @@
 }
 
 .speed-option {
-  height: 32px;
-  padding: 0 12px;
+  height: 34px;
+  padding: 0 6px;
   border: 0;
   border-radius: 10px;
   background: transparent;
@@ -556,13 +608,36 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   width: 44px;
-  padding: 10px 4px 6px;
+  padding: 8px 4px 8px;
   border-radius: 16px;
   background: var(--p-panel);
   backdrop-filter: blur(24px) saturate(1.2);
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+}
+
+/* 移动端唯一的静音入口：此前只有键盘 M 能静音，触屏只能把滑杆拖到 0 */
+.volume-mute {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--p-text-2);
+  cursor: pointer;
+  transition: background 0.2s, color 0.2s, transform 0.2s var(--ease-out);
+
+  &:hover {
+    background: rgba(255, 255, 255, 0.16);
+    color: #fff;
+  }
+
+  &:active {
+    transform: scale(0.94);
+  }
 }
 
 .volume-num {
@@ -574,14 +649,14 @@
 
 .volume-slider-box {
   width: 34px;
-  height: 116px;
+  height: 104px;
   display: grid;
   place-content: center;
   place-items: center;
 }
 
 .volume-slider {
-  width: 116px;
+  width: 104px;
   height: 4px;
   transform: rotate(-90deg);
   -webkit-appearance: none;
@@ -615,13 +690,93 @@
   }
 }
 
-.bar-err {
-  max-width: 220px;
+/* ===== 顶部气泡：错误与续播提示 =====
+   控制栏只放控件，失败信息走这里：既不会把按钮行挤歪，也不用把后端原文
+   （load libmpv failed / mpv error -13）直接铺给用户看。 */
+.player-toast {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 68px);
+  left: 50%;
+  z-index: 8;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 9px 14px;
+  border-radius: 999px;
+  background: var(--p-panel);
+  backdrop-filter: blur(24px) saturate(1.2);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+  color: rgba(255, 255, 255, 0.86);
+  font-size: 12.5px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.toast-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11px;
-  color: #ff8a8a;
+}
+
+.toast-action {
+  flex-shrink: 0;
+  height: 26px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.18s;
+
+  &:hover {
+    background: rgba(255, 255, 255, 0.26);
+  }
+}
+
+/* ===== 结束态：单集播完后的出口 ===== */
+.end-card {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 3;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.end-title {
+  font-size: 13px;
+  letter-spacing: 0.12em;
+  color: var(--p-text-2);
+}
+
+.end-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.end-btn {
+  height: 36px;
+  padding: 0 16px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  font-size: 12.5px;
+  cursor: pointer;
+  backdrop-filter: blur(10px);
+  transition: background 0.2s, border-color 0.2s;
+
+  &:hover {
+    background: rgba(255, 255, 255, 0.14);
+    border-color: rgba(255, 255, 255, 0.28);
+  }
 }
 
 /* ===== 播放 HUD：无底框的轻量反馈层 =====

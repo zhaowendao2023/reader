@@ -53,8 +53,8 @@ export const useViewerImageSource = ({ layers, curLayer, images, index, zoom }) 
 
   // 取显示数据：优先命中缓存（复用同一 object URL，浏览器解码缓存直接命中），
   // 否则读盘 + 原图 blob URL 入缓存（LRU + 字节预算，见 utils/displayCache）。
-  // 不做自建下采样：Chrome <img> 按显示尺寸降采样解码（60MP 实测 ~18ms），
-  // 比 worker 重采样（~700ms）快两个数量级，且 zoom=1 清晰度优于 2048 webp 重编码。
+  // 不做自建下采样：<img> 按显示尺寸降采样解码，比 worker 重采样快两个数量级，
+  // 且 zoom=1 清晰度优于 2048 webp 重编码。
   const getDisplay = async (path) => {
     const hit = displayCacheGet(path);
     if (hit) return { url: hit.url, dims: dimsCache.get(path) || null };
@@ -90,8 +90,8 @@ export const useViewerImageSource = ({ layers, curLayer, images, index, zoom }) 
   };
 
   // Chrome 放大时不会自动重解码（<img> 保持首次显示尺寸的位图）。
-  // 缩放停止后把 src 切到「同一 blob URL + 档位 fragment」→ 按新显示尺寸重解码
-  // （实测 ~15ms），放大即时清晰，无需 worker。
+  // 缩放停止后把 src 切到「同一 blob URL + 档位 fragment」→ 按新显示尺寸重解码，
+  // 放大即时清晰，无需 worker。
   const bandForZoom = (z) =>
     (ZOOM_BANDS.find((b) => z <= b.max) || ZOOM_BANDS[ZOOM_BANDS.length - 1]).band;
 

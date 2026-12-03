@@ -1,7 +1,6 @@
 // 全局持久化偏好（设置模块）。
 // 与 books store（store.bin 里的 theme / cssVars 阅读排版）分开管理：
 // 这里统一放"应用级设置"，落在独立的 settings.bin，跨重启保留。
-// 以前 packFileView / siderCollapsed 只存在 ui store 内存里，重启即丢，现已收编到这里。
 import { Store } from "@tauri-apps/plugin-store";
 
 const SETTINGS_FILE = "settings.bin";

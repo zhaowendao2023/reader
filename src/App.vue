@@ -64,7 +64,6 @@ watch(
 );
 
 onBeforeMount(async () => {
-  // 先恢复持久化设置（侧栏/图包视图等），再加载库数据
   await settings.load();
   await booksStore.loadData();
   theme.value = await getTheme();

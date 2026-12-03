@@ -1,11 +1,7 @@
 // 视频播放会话：命令层（mpv_* / video_*）+ 轮询 + 进度续播 + 音量/倍速状态。
 //
-// 从 VideoPlayer.vue 抽出的原因：这些是「与平台后端对话」的逻辑，和手势、控制栏、
-// 全屏等视图状态无关。此前它们与 12 个模块级计时器/标志位混在一个 SFC 里，
-// 任何播放时序调整（续播、自动续集、倍速串行）都要在模板噪音里找代码。
-//
-// 依赖由调用方注入：HUD 展示、控制栏唤醒、舞台矩形（播放器窗口定位）都属视图层，
-// 会话只通过回调通知，不自己碰 DOM。
+// 只与平台后端对话，不碰 DOM：HUD 展示、控制栏唤醒、舞台矩形等视图行为均由调用方
+// 以回调注入。播放时序（续播、自动续集、倍速串行）改在这里，不散回 SFC。
 import { computed, ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { readDir } from "@tauri-apps/plugin-fs";
@@ -40,6 +36,7 @@ export const fmt = (seconds) => {
  * @param isLongPressing  长按临时倍速是否进行中（轮询不覆盖倍速显示）
  * @param speedSetting    持久化的默认倍速（getter）
  * @param saveSpeedSetting 记住用户选择的倍速
+ * @param onResumed       续播落地后的通知（视图层据此提示「已续播到 …」）
  */
 export const useVideoSession = ({
   vcmd,
@@ -50,6 +47,7 @@ export const useVideoSession = ({
   isLongPressing = () => false,
   speedSetting = () => 1,
   saveSpeedSetting = () => {},
+  onResumed = () => {},
 }) => {
   const currentFile = ref("");
   const files = ref([]);
@@ -79,6 +77,20 @@ export const useVideoSession = ({
 
   const itemIdOf = (path) => itemId(path);
 
+  // 失败一律「日志留原文、界面给中文短句」：后端抛的是 mpv/ExoPlayer 的技术串
+  // （load libmpv failed / mpv error -13…），直接铺到界面上既看不懂，也会挤坏控制栏。
+  const reportFailure = (copy, cause) => {
+    console.error(`[video] ${copy}`, cause);
+    error.value = copy;
+  };
+
+  // 播放列表行要显示「已看到哪」：进度与条目 id 在 loadPlaylist 时批量取一次，
+  // 之后只更新当前行，不为每 2 秒的保存重查整张表。
+  const syncWatched = (id, position) => {
+    const hit = files.value.find((f) => f.id === id);
+    if (hit) hit.position = position;
+  };
+
   const currentStateMatches = (s) => {
     if (!s || typeof s.path !== "string" || !s.path) return false;
     return canonKey(s.path) === canonKey(currentFile.value);
@@ -94,6 +106,7 @@ export const useVideoSession = ({
     lastSavedItem = id;
     lastSavedPos = s.position;
     await setVideoProgress(id, s.position);
+    syncWatched(id, s.position);
   };
 
   // 串行倍速命令，保证“长按刚触发就松手”时恢复命令一定最后执行。
@@ -126,12 +139,12 @@ export const useVideoSession = ({
         playbackSpeed.value = await invokeSpeed(speedSetting());
       } catch (speedError) {
         playbackSpeed.value = 1;
-        error.value = String(speedError);
+        reportFailure("倍速切换失败", speedError);
       }
     } catch (e) {
       resumeAt = null;
       resumeFor = null;
-      error.value = String(e);
+      reportFailure("无法播放这个文件", e);
     }
   };
 
@@ -149,7 +162,7 @@ export const useVideoSession = ({
       });
       void saveNow();
     } catch (e) {
-      error.value = String(e);
+      reportFailure("播放控制失败", e);
     }
     pokeChrome();
   };
@@ -172,7 +185,7 @@ export const useVideoSession = ({
       if (state.value) state.value = { ...state.value, position: target };
       return target;
     } catch (e) {
-      error.value = String(e);
+      reportFailure("跳转失败", e);
       return null;
     }
   };
@@ -220,22 +233,27 @@ export const useVideoSession = ({
       error.value = "文件夹里没有视频";
       return;
     }
-    files.value = list;
-    // 播放列表行缩略图：后台低优先级提取
+    // 列表行缩略图：后台低优先级提取（先于进度查询发起，不阻塞面板打开）
     for (const f of list) enqueueCover(f.path, false, "video");
+    // 行内「已看到哪」要进度与条目 id：一次批量取齐，saveNow 只更新当前行。
+    const videoProgress = await getVideoProgressMap();
+    const ids = await Promise.all(list.map((f) => itemIdOf(f.path)));
+    files.value = list.map((f, i) => ({
+      ...f,
+      id: ids[i],
+      position: videoProgress[ids[i]]?.position ?? 0,
+    }));
     // 若传入的是具体文件，优先从它开始播放
     const single = route.query.path;
     const target = typeof single === "string" && single ? canonKey(single) : "";
-    const explicitHit = target ? list.findIndex((f) => canonKey(f.path) === target) : -1;
+    const explicitHit = target ? files.value.findIndex((f) => canonKey(f.path) === target) : -1;
     let start = 0;
     if (explicitHit >= 0) {
       start = explicitHit;
     } else {
-      const videoProgress = await getVideoProgressMap();
-      const ids = await Promise.all(list.map((f) => itemIdOf(f.path)));
       let bestIdx = -1;
       let bestTs = -1;
-      for (let i = 0; i < list.length; i++) {
+      for (let i = 0; i < files.value.length; i++) {
         const rec = videoProgress[ids[i]];
         if (rec && rec.ts > bestTs) {
           bestTs = rec.ts;
@@ -245,7 +263,7 @@ export const useVideoSession = ({
       if (bestIdx >= 0) start = bestIdx;
     }
     index.value = start;
-    await play(list[start].path);
+    await play(files.value[start].path);
   };
 
   const loadPath = async (path) => {
@@ -266,7 +284,7 @@ export const useVideoSession = ({
         await play(path);
       }
     } catch (e) {
-      error.value = String(e);
+      reportFailure("读取播放列表失败", e);
     } finally {
       loading.value = false;
     }
@@ -292,7 +310,12 @@ export const useVideoSession = ({
           const target = resumeAt;
           resumeAt = null;
           resumeFor = null;
-          if (target < s.duration - RESUME_END_GUARD_SECONDS) seekTo(target);
+          if (target < s.duration - RESUME_END_GUARD_SECONDS) {
+            // 续播要对用户可见，否则「刚才明明看到 12:30」会被当成播放器抽风。
+            void seekTo(target).then((applied) => {
+              if (applied != null) onResumed(applied);
+            });
+          }
         }
         if (currentStateMatches(s) && s.duration > 0 && Number.isFinite(s.position) && s.position > 0) {
           void saveNow();
@@ -305,7 +328,7 @@ export const useVideoSession = ({
         }
       }
     } catch (e) {
-      error.value = String(e);
+      reportFailure("读取播放状态失败", e);
     }
   };
 
@@ -314,14 +337,16 @@ export const useVideoSession = ({
       volume.value = await invoke(vcmd("get_volume"), { id: 0 });
       volumeSynced = true;
     } catch (e) {
-      error.value = String(e);
+      reportFailure("读取音量失败", e);
     }
   };
 
   const pushVolume = () => {
     clearTimeout(volumeTimer);
     volumeTimer = setTimeout(() => {
-      invoke(vcmd("set_volume"), { id: 0, volume: volume.value }).catch((e) => (error.value = String(e)));
+      invoke(vcmd("set_volume"), { id: 0, volume: volume.value }).catch((e) =>
+        reportFailure("音量调节失败", e)
+      );
     }, 30);
   };
 
@@ -368,7 +393,7 @@ export const useVideoSession = ({
       hud.show({ type: "speed", primary: `${speedLabel.value} 播放` });
     } catch (e) {
       playbackSpeed.value = previous;
-      error.value = String(e);
+      reportFailure("倍速切换失败", e);
     }
     pokeChrome();
   };
