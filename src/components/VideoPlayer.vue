@@ -7,9 +7,12 @@ import { covers, canonKey } from "../store/browserCache";
 import { flushProgress } from "../utils/progress";
 import { closeContextMenu } from "../utils/contextMenu";
 import { enterSystemUIImmersive, exitSystemUIImmersive } from "../utils/systemBar";
-// 播放会话（命令/轮询/续播/音量倍速）与时间格式化都在 videoSession 里，
-// 本组件只保留视图状态：舞台、手势、控制栏、播放列表、全屏。
+// 播放会话（命令/轮询/续播/音量倍速）与时间格式化都在 videoSession 里；
+// 手势、键盘、HUD 各自独立成模块，本组件只保留舞台、控制栏、播放列表与全屏的视图状态。
 import { SPEED_OPTIONS, fmt, useVideoSession } from "../utils/videoSession";
+import { usePlaybackHud } from "../utils/playbackHud";
+import { usePlaybackGestures, LONG_PRESS_MS } from "../utils/videoGestures";
+import { usePlayerKeys } from "../utils/videoKeys";
 import Icon from "./Icon.vue";
 
 defineOptions({ name: "VideoPlayer" });
@@ -29,67 +32,19 @@ const hole = reactive({ x: 0, y: 0, w: 0, h: 0 });
 const playlistOpen = ref(false);
 const chromeVisible = ref(true);
 const fullscreen = ref(false);
+// 进度拖动的落点；横滑手势也写这里，两者共用同一条预览链路。
 const dragPos = ref(null);
 const volumeOpen = ref(false);
 const speedOpen = ref(false);
-const brightness = ref(100);
-// 移动端手势：横滑进度、左半屏上下滑亮度、右半屏上下滑音量、长按临时 2×。
-const gesture = reactive({
-  active: false,
-  moved: false,
-  direction: null, // horizontal | vertical
-  type: "volume", // brightness | volume
-  side: "left",
-  value: 0,
-  startX: 0,
-  startY: 0,
-  lastY: 0,
-  startPosition: 0,
-  previewPosition: null,
-  pressTimer: null,
-  longPressActive: false,
-});
-// 长按临时加速：触屏与键盘共用，restore 记录按下前的固定倍速。
-const pressSpeed = reactive({ active: false, restore: 1 });
-const playbackHud = reactive({
-  visible: false,
-  type: "seek",
-  side: "center",
-  icon: "",
-  primary: "",
-  secondary: "",
-  // 0-100，有值时才画胶囊底部的进度条（亮度/音量/进度预览）。
-  value: null,
-  hideTimer: null,
-});
 
 let timer = null;
 let idleTimer = null;
 let chromeResizeTimer = null;
-let brightnessTimer = null;
 let resizeRaf = null;
 let stageObserver = null;
 
-const showPlaybackHud = ({ type, side = "center", icon = "", primary, secondary = "", value = null, hold = false }) => {
-  playbackHud.type = type;
-  playbackHud.side = side;
-  playbackHud.icon = icon;
-  playbackHud.primary = primary;
-  playbackHud.secondary = secondary;
-  playbackHud.value = value;
-  playbackHud.visible = true;
-  clearTimeout(playbackHud.hideTimer);
-  if (!hold) {
-    playbackHud.hideTimer = setTimeout(() => {
-      playbackHud.visible = false;
-    }, 900);
-  }
-};
-
-const hidePlaybackHud = () => {
-  clearTimeout(playbackHud.hideTimer);
-  playbackHud.visible = false;
-};
+const hud = usePlaybackHud();
+const playbackHud = hud.playbackHud;
 
 const rect = () => {
   const r = stage.value?.getBoundingClientRect();
@@ -139,10 +94,10 @@ const session = useVideoSession({
   vcmd,
   rect,
   route,
-  hud: { show: showPlaybackHud },
+  hud,
   pokeChrome,
   // 长按临时倍速期间，轮询到的真实倍速不覆盖显示值。
-  isLongPressing: () => pressSpeed.active,
+  isLongPressing: () => gestures.pressSpeed.active,
   speedSetting: () => settings.videoPlaybackSpeed,
   saveSpeedSetting: (speed) => settings.setVideoPlaybackSpeed(speed),
 });
@@ -207,237 +162,11 @@ const commitSeek = () => {
   }
 };
 
-/* ===== 移动端手势：横滑进度 / 纵滑亮度音量 / 长按 2× ===== */
-const TOUCH_MOVE_THRESHOLD = 12;
-const TOUCH_DIRECTION_RATIO = 1.2;
-// 长按阈值取国内播放器实测区间（B 站约 300ms、华为 UX 标准 400-650ms）的偏快档，
-// 按住触发倍速时不会先愣一下。
-const LONG_PRESS_MS = 350;
-// 手势后短暂抑制合成 click/dblclick，避免滑动/长按结束时误触控制栏。
-let gestureSuppressUntil = 0;
-// 双击判定窗口：首击立即生效，窗口内的第二击交给 dblclick 合并处理。
-const DOUBLE_TAP_MS = 300;
-let lastTapAt = 0;
-let secondTapSuppressed = false;
-// 桌面首击前的暂停态：双击要按目标值撤销首击，toggle 会读到同一份快照而抵消不掉。
+/* ===== 单击语义：桌面切暂停、移动端切控制栏 ===== */
+// 双击窗口内第二击被跳过时要撤销首击副作用：桌面连切两次暂停净效果为零，
+// 只有按首击前记录的值还原，才等价于「第二击只执行双击动作」。
 let tapPausedBefore = null;
-const resetTapState = () => {
-  lastTapAt = 0;
-  secondTapSuppressed = false;
-  tapPausedBefore = null;
-};
 
-const pushBrightness = () => {
-  clearTimeout(brightnessTimer);
-  brightnessTimer = setTimeout(() => {
-    invoke(vcmd("set_screen_brightness"), { brightness: brightness.value }).catch((e) => (error.value = String(e)));
-  }, 40);
-};
-
-const clearLongPressTimer = () => {
-  clearTimeout(gesture.pressTimer);
-  gesture.pressTimer = null;
-};
-
-// 长按临时加速的目标档位：已经 2× 及以上就提到 3×，否则提到 2×。
-// 触屏长按与桌面按住右方向键共用这一条规则，避免两端手感分叉。
-const pressSpeedTarget = () => ((Number(playbackSpeed.value) || 1) >= 2 ? 3 : 2);
-
-// 长按加速的开始/结束只有这一对入口。gesture.longPressActive 只表示"触屏正在长按"，
-// 键盘按住不经过手势层，所以进行中状态由 pressSpeed.active 统一承载。
-const beginPressSpeed = (hint = "松手恢复") => {
-  if (pressSpeed.active || !currentFile.value) return;
-  pressSpeed.active = true;
-  pressSpeed.restore = playbackSpeed.value;
-  const target = pressSpeedTarget();
-  showPlaybackHud({ type: "speed", primary: `${target}× 加速播放`, secondary: hint, hold: true });
-  invokeSpeed(target)
-    .then((actual) => {
-      if (pressSpeed.active) playbackSpeed.value = actual;
-    })
-    .catch((e) => {
-      pressSpeed.active = false;
-      hidePlaybackHud();
-      error.value = String(e);
-    });
-};
-
-const endPressSpeed = () => {
-  if (!pressSpeed.active) return;
-  const restore = pressSpeed.restore;
-  pressSpeed.active = false;
-  hidePlaybackHud();
-  invokeSpeed(restore)
-    .then((actual) => (playbackSpeed.value = actual))
-    .catch((e) => (error.value = String(e)));
-};
-
-const startTemporarySpeed = () => {
-  if (!gesture.active || gesture.moved || gesture.longPressActive || !currentFile.value) return;
-  gesture.longPressActive = true;
-  gestureSuppressUntil = Date.now() + 600;
-  resetTapState();
-  // 触屏上继续横向滑动会切到进度预览，所以提示带出口；键盘没有这条路径。
-  beginPressSpeed("横滑可快进");
-};
-
-const stopTemporarySpeed = () => {
-  if (!gesture.longPressActive) return;
-  gesture.longPressActive = false;
-  endPressSpeed();
-};
-
-const onStageTouchStart = (e) => {
-  if (!isAndroid.value) return;
-  if (e.target?.closest?.("button, input, a, .playlist, .top-chrome, .bottom-chrome")) return;
-  if (e.touches?.length !== 1) {
-    onStageTouchCancel();
-    return;
-  }
-  const t = e.touches?.[0];
-  if (!t) return;
-  const r = stage.value?.getBoundingClientRect();
-  if (!r) return;
-  gesture.active = true;
-  gesture.moved = false;
-  gesture.direction = null;
-  gesture.startX = t.clientX;
-  gesture.startY = t.clientY;
-  gesture.lastY = t.clientY;
-  gesture.startPosition = Number(state.value?.position) || 0;
-  gesture.previewPosition = null;
-  gesture.side = t.clientX < r.left + r.width / 2 ? "left" : "right";
-  gesture.type = gesture.side === "left" ? "brightness" : "volume";
-  gesture.value = gesture.type === "brightness" ? brightness.value : volume.value;
-  clearLongPressTimer();
-  gesture.pressTimer = setTimeout(startTemporarySpeed, LONG_PRESS_MS);
-};
-
-const onStageTouchMove = (e) => {
-  if (!isAndroid.value || !gesture.active) return;
-  const t = e.touches?.[0];
-  if (!t || e.touches.length !== 1) {
-    onStageTouchCancel();
-    return;
-  }
-  const dx = t.clientX - gesture.startX;
-  const dy = t.clientY - gesture.startY;
-  const ax = Math.abs(dx);
-  const ay = Math.abs(dy);
-  if (!gesture.direction) {
-    if (Math.max(ax, ay) < TOUCH_MOVE_THRESHOLD) return;
-    if (ax >= ay * TOUCH_DIRECTION_RATIO) gesture.direction = "horizontal";
-    else if (ay >= ax * TOUCH_DIRECTION_RATIO) gesture.direction = "vertical";
-    else return;
-    gesture.moved = true;
-    clearLongPressTimer();
-    // 长按已经触发 2× 后再滑动，交棒给正常的滑动手势：倍速与快进不叠加。
-    // 长按期间播放已前进，重设起点，否则松手会跳回按下的那一刻。
-    if (gesture.longPressActive) {
-      stopTemporarySpeed();
-      gesture.startPosition = Number(state.value?.position) || gesture.startPosition;
-    }
-    gestureSuppressUntil = Date.now() + 500;
-    resetTapState();
-  }
-
-  if (gesture.direction === "horizontal") {
-    const duration = Number(state.value?.duration) || 0;
-    const r = stage.value?.getBoundingClientRect();
-    if (duration > 0 && r?.width) {
-      const span = Math.max(15, Math.min(120, duration * 0.25));
-      const target = Math.max(0, Math.min(duration, gesture.startPosition + (dx / r.width) * span));
-      gesture.previewPosition = target;
-      dragPos.value = target;
-      showPlaybackHud({
-        type: "seek-preview",
-        icon: dx < 0 ? "skip-back" : "skip-forward",
-        primary: dx < 0 ? "向后滑动" : "向前滑动",
-        secondary: `${fmt(target)} / ${fmt(duration)}`,
-        value: duration > 0 ? (target / duration) * 100 : null,
-        hold: true,
-      });
-    }
-    e.preventDefault();
-    return;
-  }
-
-  const delta = (-(t.clientY - gesture.lastY) / (window.innerHeight || 720)) * 200;
-  gesture.lastY = t.clientY;
-  gesture.value = Math.max(0, Math.min(100, gesture.value + delta));
-  const v = Math.round(gesture.value);
-  if (gesture.type === "brightness") {
-    brightness.value = v;
-    pushBrightness();
-    showPlaybackHud({ type: "brightness", side: "left", icon: "sun", primary: `亮度 ${v}`, value: v });
-  } else {
-    // 手势音量走会话的 applyVolume，与滚轮/滑杆共用同一套 HUD 与非零值记忆。
-    applyVolume(v, { primary: `音量 ${v}`, quiet: true });
-  }
-  e.preventDefault();
-};
-
-const onStageTouchEnd = () => {
-  if (!gesture.active) return;
-  clearLongPressTimer();
-  const wasLongPress = gesture.longPressActive;
-  stopTemporarySpeed();
-  if (gesture.direction === "horizontal" && gesture.previewPosition != null) {
-    const target = gesture.previewPosition;
-    dragPos.value = null;
-    void seekTo(target).then((applied) => {
-      if (applied != null) void saveNow();
-    });
-    showPlaybackHud({
-      type: "seek",
-      icon: target < gesture.startPosition ? "skip-back" : "skip-forward",
-      primary: target < gesture.startPosition ? "已快退" : "已快进",
-      secondary: `${fmt(target)} / ${fmt(state.value?.duration || 0)}`,
-    });
-  }
-  gesture.active = false;
-  if (gesture.moved || wasLongPress) {
-    gestureSuppressUntil = Date.now() + 400;
-  }
-  gesture.moved = false;
-  gesture.direction = null;
-  gesture.previewPosition = null;
-};
-
-const onStageTouchCancel = () => {
-  clearLongPressTimer();
-  stopTemporarySpeed();
-  dragPos.value = null;
-  gesture.active = false;
-  gesture.moved = false;
-  gesture.direction = null;
-  gesture.previewPosition = null;
-  gestureSuppressUntil = Date.now() + 400;
-};
-
-const gestureSuppressed = () => Date.now() < gestureSuppressUntil;
-
-const onWheel = (e) => {
-  if (!e.deltaY || e.target?.closest?.(".playlist, .volume-pop, .speed-pop")) return;
-  const step = Math.max(1, Math.round(Math.abs(e.deltaY) / 20));
-  adjustVolume(e.deltaY < 0 ? step : -step);
-  e.preventDefault();
-};
-
-const toggleVolume = () => {
-  volumeOpen.value = !volumeOpen.value;
-  if (volumeOpen.value) speedOpen.value = false;
-  if (volumeOpen.value) loadVolume();
-  pokeChrome();
-};
-
-const toggleSpeed = () => {
-  speedOpen.value = !speedOpen.value;
-  if (speedOpen.value) volumeOpen.value = false;
-  pokeChrome();
-};
-
-// 平台单击语义：桌面切换暂停，移动端切换控制栏显隐（不打断播放）。
 const applyStageTap = () => {
   if (isAndroid.value) {
     if (chromeVisible.value) {
@@ -469,51 +198,83 @@ const undoStageTap = () => {
   if (before != null) setPaused(before);
 };
 
-const onStageClick = (e) => {
-  if (gestureSuppressed()) return;
-  const tag = (e.target?.tagName || "").toLowerCase();
-  if (
-    tag === "button" ||
-    tag === "input" ||
-    tag === "a" ||
-    e.target?.closest?.(".playlist, .speed-wrap, .volume-wrap")
-  ) return;
-  if (speedOpen.value || volumeOpen.value) {
-    speedOpen.value = false;
-    volumeOpen.value = false;
-    pokeChrome();
-    return;
-  }
-  // 单击立即生效，不空等双击判定窗口；窗口内的第二击跳过，
-  // 由 dblclick 抵消首击副作用后再执行自己的动作。
-  const now = Date.now();
-  if (now - lastTapAt < DOUBLE_TAP_MS) {
-    secondTapSuppressed = true;
-    lastTapAt = 0;
-    return;
-  }
-  secondTapSuppressed = false;
-  lastTapAt = now;
-  applyStageTap();
+// 倍速/音量浮层开着时，点击只收起浮层，不参与双击判定。
+const consumeTap = () => {
+  if (!speedOpen.value && !volumeOpen.value) return false;
+  speedOpen.value = false;
+  volumeOpen.value = false;
+  pokeChrome();
+  return true;
 };
 
-const onStageDblClick = (e) => {
-  if (gestureSuppressed()) return;
-  // 仅当第二击被跳过时才需要抵消首击：慢速双击两击都已生效，净效果已归零。
-  const undoFirstTap = secondTapSuppressed;
-  // 先撤销再清状态：undoStageTap 依赖 tapPausedBefore。
-  if (undoFirstTap) undoStageTap();
-  resetTapState();
-  if (isAndroid.value) {
-    const r = stage.value?.getBoundingClientRect();
-    const x = r?.width ? (e.clientX - r.left) / r.width : 0.5;
-    if (x < 1 / 3) seekBy(-settings.videoSeekSeconds);
-    else if (x > 2 / 3) seekBy(settings.videoSeekSeconds);
-    else togglePause();
-    pokeChrome();
-  } else {
+const commitBrightness = (value) => {
+  invoke(vcmd("set_screen_brightness"), { brightness: value }).catch((e) => (error.value = String(e)));
+};
+
+/* ===== 触屏手势（见 utils/videoGestures）===== */
+// gestures 在 session 之后初始化：它依赖会话产出的 seekTo / applyVolume 等回调，
+// 而 session 里的 isLongPressing 只在该回调执行时读 gestures，不构成循环依赖。
+const gestures = usePlaybackGestures({
+  isAndroid,
+  stage,
+  state,
+  currentFile,
+  dragPos,
+  volume,
+  playbackSpeed,
+  error,
+  hud,
+  seekTo,
+  saveNow,
+  invokeSpeed,
+  applyVolume,
+  commitBrightness,
+  consumeTap,
+  applyTap: applyStageTap,
+  undoTap: undoStageTap,
+  resetTapRecord: () => {
+    tapPausedBefore = null;
+  },
+  onDoubleTap: (ratio) => {
+    if (isAndroid.value) {
+      // 双击分三段：左 1/3 后退、右 1/3 前进、中间暂停。
+      if (ratio < 1 / 3) seekBy(-settings.videoSeekSeconds);
+      else if (ratio > 2 / 3) seekBy(settings.videoSeekSeconds);
+      else togglePause();
+      pokeChrome();
+      return;
+    }
     toggleFullscreen();
-  }
+  },
+});
+
+const {
+  onStageTouchStart,
+  onStageTouchMove,
+  onStageTouchEnd,
+  onStageTouchCancel,
+  onStageClick,
+  onStageDblClick,
+} = gestures;
+
+const onWheel = (e) => {
+  if (!e.deltaY || e.target?.closest?.(".playlist, .volume-pop, .speed-pop")) return;
+  const step = Math.max(1, Math.round(Math.abs(e.deltaY) / 20));
+  adjustVolume(e.deltaY < 0 ? step : -step);
+  e.preventDefault();
+};
+
+const toggleVolume = () => {
+  volumeOpen.value = !volumeOpen.value;
+  if (volumeOpen.value) speedOpen.value = false;
+  if (volumeOpen.value) loadVolume();
+  pokeChrome();
+};
+
+const toggleSpeed = () => {
+  speedOpen.value = !speedOpen.value;
+  if (speedOpen.value) volumeOpen.value = false;
+  pokeChrome();
 };
 
 // 舞台尺寸变化要同步给原生播放器窗口；用 rAF 合并 resize/布局抖动。
@@ -576,111 +337,29 @@ const onPointerMove = () => {
   pokeChrome();
 };
 
-/* ===== 键盘快捷键 ===== */
-// 桌面端的「长按」落在右方向键上：按住超过 LONG_PRESS_MS 进入临时加速，
-// 短按仍是快进，两者共存靠松开时判断有没有真的提速过。
-let keyHoldTimer = null;
-let keyHoldBoosted = false;
-
-const clearKeyHold = () => {
-  clearTimeout(keyHoldTimer);
-  keyHoldTimer = null;
-};
-
-const onKey = (e) => {
-  const tag = (e.target?.tagName || "").toLowerCase();
-  if (tag === "input" || tag === "textarea" || e.target?.isContentEditable) return;
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
-  switch (e.code) {
-    case "Space":
-    case "KeyK":
-      e.preventDefault();
-      togglePause();
-      break;
-    case "ArrowLeft":
-    case "KeyJ":
-      e.preventDefault();
-      seekBy(-settings.videoSeekSeconds);
-      break;
-    case "ArrowRight":
-      e.preventDefault();
-      // 按住会持续触发 keydown，重复事件不能重启计时器。
-      if (e.repeat) break;
-      clearKeyHold();
-      keyHoldBoosted = false;
-      keyHoldTimer = setTimeout(() => {
-        keyHoldTimer = null;
-        keyHoldBoosted = true;
-        beginPressSpeed();
-      }, LONG_PRESS_MS);
-      break;
-    case "KeyL":
-      e.preventDefault();
-      seekBy(settings.videoSeekSeconds);
-      break;
-    case "ArrowUp":
-      e.preventDefault();
-      adjustVolume(5);
-      break;
-    case "ArrowDown":
-      e.preventDefault();
-      adjustVolume(-5);
-      break;
-    case "PageUp":
-    case "KeyP":
-      e.preventDefault();
-      prev();
-      break;
-    case "PageDown":
-    case "KeyN":
-      e.preventDefault();
-      next();
-      break;
-    case "KeyM":
-      e.preventDefault();
-      toggleMute();
-      break;
-    case "KeyF":
-      e.preventDefault();
-      toggleFullscreen();
-      break;
-    case "Escape":
-      if (playlistOpen.value || volumeOpen.value || speedOpen.value) {
-        playlistOpen.value = false;
-        volumeOpen.value = false;
-        speedOpen.value = false;
-        pokeChrome();
-        setTimeout(onResize, 380);
-      } else if (fullscreen.value) {
-        toggleFullscreen();
-      }
-      break;
-  }
-};
-
-// 右方向键松开：提速过就只恢复倍速，没提速过才算一次快进。
-const onKeyUp = (e) => {
-  if (e.code !== "ArrowRight") return;
-  const boosted = keyHoldBoosted;
-  clearKeyHold();
-  keyHoldBoosted = false;
-  if (boosted) {
-    endPressSpeed();
-    return;
-  }
-  const tag = (e.target?.tagName || "").toLowerCase();
-  if (tag === "input" || tag === "textarea" || e.target?.isContentEditable) return;
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
-  seekBy(settings.videoSeekSeconds);
-};
-
-// 切走窗口时 keyup 收不到，必须兜底恢复，否则倍速会一直停在加速档。
-const onWindowBlur = () => {
-  clearKeyHold();
-  if (!keyHoldBoosted) return;
-  keyHoldBoosted = false;
-  endPressSpeed();
-};
+/* ===== 键盘快捷键（见 utils/videoKeys）===== */
+const keys = usePlayerKeys({
+  seekSeconds: () => settings.videoSeekSeconds,
+  togglePause,
+  seekBy,
+  adjustVolume,
+  toggleMute,
+  prev,
+  next,
+  toggleFullscreen,
+  closePanels: () => {
+    if (!playlistOpen.value && !volumeOpen.value && !speedOpen.value) return false;
+    playlistOpen.value = false;
+    volumeOpen.value = false;
+    speedOpen.value = false;
+    pokeChrome();
+    setTimeout(onResize, 380);
+    return true;
+  },
+  beginPressSpeed: gestures.beginPressSpeed,
+  endPressSpeed: gestures.endPressSpeed,
+  longPressMs: LONG_PRESS_MS,
+});
 
 onMounted(async () => {
   enterSystemUIImmersive();
@@ -692,9 +371,9 @@ onMounted(async () => {
   timer = setInterval(poll, 500);
   window.addEventListener("resize", onResize);
   window.addEventListener("mousemove", onPointerMove, { passive: true });
-  window.addEventListener("keydown", onKey);
-  window.addEventListener("keyup", onKeyUp);
-  window.addEventListener("blur", onWindowBlur);
+  window.addEventListener("keydown", keys.onKey);
+  window.addEventListener("keyup", keys.onKeyUp);
+  window.addEventListener("blur", keys.onWindowBlur);
   window.addEventListener("wheel", onWheel, { passive: false });
   stageObserver = new ResizeObserver(onResize);
   if (stage.value) stageObserver.observe(stage.value);
@@ -731,21 +410,16 @@ onUnmounted(() => {
   clearInterval(timer);
   clearTimeout(idleTimer);
   clearTimeout(chromeResizeTimer);
-  clearTimeout(brightnessTimer);
-  resetTapState();
-  clearLongPressTimer();
-  clearKeyHold();
-  keyHoldBoosted = false;
-  hidePlaybackHud();
-  gesture.active = false;
-  gesture.longPressActive = false;
+  gestures.dispose();
+  keys.dispose();
+  hud.hide();
   stageObserver?.disconnect();
   if (resizeRaf != null) cancelAnimationFrame(resizeRaf);
   window.removeEventListener("resize", onResize);
   window.removeEventListener("mousemove", onPointerMove);
-  window.removeEventListener("keydown", onKey);
-  window.removeEventListener("keyup", onKeyUp);
-  window.removeEventListener("blur", onWindowBlur);
+  window.removeEventListener("keydown", keys.onKey);
+  window.removeEventListener("keyup", keys.onKeyUp);
+  window.removeEventListener("blur", keys.onWindowBlur);
   window.removeEventListener("wheel", onWheel);
   invoke(vcmd("release"), { id: 0 }).catch(() => {});
   invoke(vcmd("stop_all")).catch(() => {});
@@ -753,6 +427,7 @@ onUnmounted(() => {
   invoke(vcmd("reset_screen_brightness")).catch(() => {});
 });
 </script>
+
 
 <template>
   <div class="video-page" :class="{ 'is-idle': !chromeVisible, 'has-video': !!currentFile && !!state }">

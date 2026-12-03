@@ -1,17 +1,16 @@
 <script setup>
 import { invoke } from "@tauri-apps/api/core";
-import { readDir, readFile } from "@tauri-apps/plugin-fs";
+import { readDir } from "@tauri-apps/plugin-fs";
 import { useBooks } from "../store/loadBooks";
 import { dirCache, mediaDirKey, canonKey } from "../store/browserCache";
-import { IMAGE_EXTS, extOf, joinPath, mimeForImage, imageDims } from "../utils/media";
+import { IMAGE_EXTS, extOf, joinPath } from "../utils/media";
 import { getProgress, setProgress, flushProgress } from "../utils/progress";
-import {
-  displayCacheGet,
-  displayCachePut,
-  displayCacheSetDisplayed,
-  displayCacheHas,
-} from "../utils/displayCache";
+import { displayCacheHas } from "../utils/displayCache";
 import { enterSystemUIImmersive, exitSystemUIImmersive } from "../utils/systemBar";
+// 图片源（缓存/预取/缩放档位）与指针手势各自独立成模块；
+// 本组件只保留翻页编排、几何约束、悬浮栏与生命周期。
+import { useViewerImageSource } from "../utils/viewerImageSource";
+import { useViewerPointer } from "../utils/viewerPointer";
 import Icon from "./Icon.vue";
 
 defineOptions({ name: "MediaViewer" });
@@ -26,11 +25,8 @@ const isAndroidViewer = computed(() => booksStore.platform === "android");
 // ============ 翻页动效参数（真机手感可直接调这里）============
 const PAGE_MS = 240; // 程序化翻页滑动时长
 const REBOUND_MS = 200; // 跟手不足阈值时的回弹时长
-const SLIDE_SWIPE = 56; // 触发翻页的位移阈值（px）
-const SLIDE_FLICK = 24; // 快速轻扫的最小位移（px）
-const SLIDE_VELOCITY = 0.5; // 快速轻扫的速度阈值（px/ms）
-const SLOW_GESTURE_MS = 900; // 超过此时长的慢拖不判翻页
 const SLIDE_GAP = 48; // 邻层停在屏幕外多远处（px）
+// 跟手判定的位移/速度阈值在 utils/viewerPointer 里，只有那一处。
 
 const images = ref([]);
 const index = ref(0);
@@ -130,30 +126,18 @@ let alive = true;
 let loadSeq = 0;
 let neighborSeq = 0;
 let pageTimer = null;
-// 手势状态：单指跟手翻页（未放大）/ 拖动平移（放大后）+ 双指捏合缩放；单击仅用于双击检测
-let swipeStart = null;
-let pointers = new Map();
-let pinchStart = null;
-let suppressClick = false;
-let gestureMoved = false; // 本次单指手势是否产生实际位移（滑动/平移）
-// 本次手势已为哪个方向预置过邻层：拖动中每帧都调 loadNeighbor 会互相作废（临时文件的
-// 读取还没返回就被下一次请求挤掉），所以同一手势同一方向只发起一次。
-let dragNeighborDir = 0;
-let panStartX = 0;
-let panStartY = 0;
-// 连翻热态检测：2s 内再次翻页说明用户在看图间隙很短的连滑，多预取一张
-let lastFlipAt = 0;
-// ============ 原图直显模型 ============
+
+// ============ 原图直显 ============
 // displayCache 直接缓存「原图」blob URL，不做任何下采样/重编码：
 // Chrome 的 <img> 会按显示尺寸降采样解码（60MP 冷解码实测 ~18ms），
 // 放大时用 blob URL 的 fragment 变体强制按新尺寸重解码（实测 ~15ms）→ 即时清晰。
-const zoomBand = ref(""); // 当前层已生效的缩放档位（'' / z2 / z4 / z8）
-// 当前层显示 URL = 原图 URL + 档位 fragment；邻层始终用 baseUrl（zoom=1 无需档位）。
-const url = computed(() => {
-  const b = cur.value.baseUrl;
-  if (!b) return "";
-  return zoomBand.value ? `${b}#${zoomBand.value}` : b;
-});
+const imageSource = useViewerImageSource({ layers, curLayer, images, index, zoom });
+const url = computed(() => imageSource.urlFor(cur.value.baseUrl));
+const getDisplay = imageSource.getDisplay;
+const prefetchNext = imageSource.prefetchNext;
+const releaseLayer = imageSource.releaseLayer;
+const syncDisplayed = imageSource.syncDisplayed;
+const markFlip = imageSource.markFlip;
 
 // 舞台内容态：有图优先，其余按加载/权限/错误/空依次回落。
 // 拆成单值是因为现在有两层 <img>，v-if/v-else-if 链不能跨元素。
@@ -164,96 +148,11 @@ const stageState = computed(() => {
   if (error.value) return "error";
   return "empty";
 });
-const dimsCache = new Map(); // path -> { w, h }（图片头部解析，1ms，不解码）
-const dimsCacheMax = 1024;
-let bandTimer = null;
 
 const fileName = computed(() => {
   const p = images.value[index.value]?.path || route.query.path || route.query.name || "";
   return String(p).split(/[\\/]/).pop() || "图包";
 });
-
-// ============ 原图直显 ============
-// 取显示数据：优先命中缓存（复用同一 object URL，浏览器解码缓存直接命中），
-// 否则读盘 + 原图 blob URL 入缓存（LRU + 字节预算，见 utils/displayCache）。
-// 不做自建下采样：Chrome <img> 按显示尺寸降采样解码（60MP 实测 ~18ms），
-// 比 worker 重采样（~700ms）快两个数量级，且 zoom=1 清晰度优于 2048 webp 重编码。
-const getDisplay = async (path) => {
-  const hit = displayCacheGet(path);
-  if (hit) return { url: hit.url, dims: dimsCache.get(path) || null };
-  const bytes = await readFile(path);
-  const dims = imageDims(bytes);
-  if (dims) {
-    dimsCache.set(path, dims);
-    if (dimsCache.size > dimsCacheMax) dimsCache.delete(dimsCache.keys().next().value);
-  }
-  const url = URL.createObjectURL(new Blob([bytes], { type: mimeForImage(path) || "" }));
-  // gif 不入缓存（动图可能很大且每次都是新 URL）；其余按预算 LRU 缓存
-  if (extOf(path) !== "gif") displayCachePut(path, url, bytes.length);
-  return { url, dims };
-};
-
-// 后台预取后续图：读盘 + 原图 URL 入 displayCache（无解码成本，几乎零开销）。
-// 翻页时邻层命中缓存 → 同帧就位，滑入不用等。
-// gif 跳过（不入缓存，预取了也是泄漏）。
-const prefetchNext = () => {
-  if (!alive || images.value.length < 2) return;
-  const i = index.value;
-  const list = images.value;
-  const targets = [];
-  for (let k = 1; k <= 2; k++) {
-    const p = list[i + k];
-    if (p && extOf(p.path) !== "gif") targets.push(p.path);
-  }
-  // 连翻热态：距上次翻页不足 2s → 多预取一张，保证快速连滑不断档
-  if (Date.now() - lastFlipAt < 2000) {
-    const p3 = list[i + 3];
-    if (p3 && extOf(p3.path) !== "gif") targets.push(p3.path);
-  }
-  for (const path of targets) getDisplay(path).catch(() => {});
-};
-
-// ============ 缩放档位：fragment 强制重解码 ============
-// Chrome 放大时不会自动重解码（<img> 保持首次显示尺寸的位图）。
-// 缩放停止后，把 src 切到「同一 blob URL + 档位 fragment」→ 触发浏览器
-// 按新显示尺寸重解码（实测 ~15ms），放大即时清晰，无需 worker。
-// 档位按 zoom 分 4 级，避免 decode 缓存无限膨胀（每档一份位图）。
-const ZOOM_BANDS = [
-  { max: 1.6, band: "" }, // ≤1.6×：适应尺寸附近，用基础 URL
-  { max: 3.2, band: "z2" }, // ~2×
-  { max: 6.4, band: "z4" }, // ~4×
-  { max: Infinity, band: "z8" }, // ~8×
-];
-const bandForZoom = (z) => (ZOOM_BANDS.find((b) => z <= b.max) || ZOOM_BANDS[ZOOM_BANDS.length - 1]).band;
-
-// 缩放停止（250ms 防抖）后应用档位：档位变了才换 src（触发重解码）
-const applyZoomBand = () => {
-  if (!cur.value.baseUrl) return;
-  const band = bandForZoom(zoom.value);
-  if (band === zoomBand.value) return;
-  // 只改档位，显示 URL 由 url computed 派生（避免和翻页抢同一个赋值点）
-  zoomBand.value = band;
-};
-const onZoomSettle = () => {
-  clearTimeout(bandTimer);
-  bandTimer = setTimeout(applyZoomBand, 250);
-};
-watch(zoom, onZoomSettle);
-
-// 把一层释放掉：仍被缓存（回看可复用）的 URL 保留，gif / 被淘汰的由我们 revoke。
-const releaseLayer = (l) => {
-  if (l.baseUrl && !displayCacheHas(l.baseUrl)) URL.revokeObjectURL(l.baseUrl);
-  l.baseUrl = "";
-  l.idx = -1;
-  l.natW = 0;
-  l.natH = 0;
-};
-
-// 告知 displayCache 屏幕上所有可见 URL（两层）：翻页过渡期间新旧同时可见，
-// 只登记一个会让邻层在 LRU 淘汰时被 revoke 成空白。
-const syncDisplayed = () => {
-  displayCacheSetDisplayed(layers.value.map((l) => l.baseUrl));
-};
 
 // 直接就位（无滑动）：首图、初始化恢复进度、以及无法定位尺寸时的降级路径。
 const setCurrent = async (path, imgIdx) => {
@@ -278,7 +177,7 @@ const setCurrent = async (path, imgIdx) => {
     l.idx = imgIdx;
     l.natW = display.dims?.w || 0;
     l.natH = display.dims?.h || 0;
-    zoomBand.value = ""; // 回到适应尺寸（zoom 已复位 1），用基础 URL
+    imageSource.resetZoomBand(); // 回到适应尺寸（zoom 已复位 1），用基础 URL
     slideX.value = 0;
     slideDir.value = 1;
     animating.value = false;
@@ -348,7 +247,7 @@ const commitFlip = () => {
   lastNatural = { w: to.natW, h: to.natH };
   slideX.value = 0;
   animating.value = false;
-  zoomBand.value = "";
+  imageSource.resetZoomBand();
   applyFit();
   releaseLayer(from);
   syncDisplayed();
@@ -390,7 +289,7 @@ const completeSwipe = async (dir) => {
     }
     slideDir.value = dir;
   }
-  lastFlipAt = Date.now();
+  markFlip();
   animMs.value = PAGE_MS;
   animating.value = true;
   await nextPaint();
@@ -412,7 +311,7 @@ const flipTo = async (dir) => {
     await jumpTo(target);
     return;
   }
-  lastFlipAt = Date.now();
+  markFlip();
   slideDir.value = dir;
   slideX.value = 0;
   animMs.value = PAGE_MS;
@@ -578,17 +477,6 @@ const resetZoom = () => {
   panY.value = 0;
 };
 
-// 双击判定：不依赖原生 dblclick（部分环境/触摸不触发该事件），由两次 click 时序
-// 手动判定。画面单击不翻页（翻页走左右滑动/箭头按钮/侧边按钮），单击无副作用。
-const DBL_WINDOW = 300; // 双击判定窗口（ms）
-let lastClick = null; // { t, x, y }
-
-// 双击：zoom=1 时放大到 2.5 倍，否则回到适应尺寸（围绕舞台中心）
-const applyDoubleClick = () => {
-  if (zoom.value === 1) setZoom(2.5);
-  else resetZoom();
-};
-
 // 悬浮栏显隐：上下栏（顶栏/底部翻页 pill）默认隐藏，单击画面切换显示/消失。
 // 与双击放大并存：单击有延迟判定，若命中双击窗口则不再切换悬浮栏。
 const showChrome = ref(false);
@@ -604,190 +492,32 @@ const onStageWheel = (e) => {
   setZoom(zoom.value * factor);
 };
 
-// ============ 指针手势：单指跟手翻页 + 双指捏合缩放 ============
-const pointerDist = () => {
-  const [a, b] = [...pointers.values()];
-  return Math.hypot(a.x - b.x, a.y - b.y);
-};
+// ============ 指针手势（见 utils/viewerPointer）============
+const pointer = useViewerPointer({
+  zoom,
+  panX,
+  panY,
+  slideX,
+  slideDir,
+  dragging,
+  animating,
+  imagesCount: () => images.value.length,
+  clampPan,
+  setZoom,
+  resetZoom,
+  loadNeighbor,
+  completeSwipe,
+  rebound,
+  toggleChrome,
+});
 
-// 跟手位移合批：pointermove 可达 120Hz，用 rAF 把每帧最多一次响应式写入。
-// 拖动期间只改 transform，不触发 layout。
-let dragRaf = 0;
-let dragTarget = null;
-
-const flushDrag = () => {
-  if (dragRaf) {
-    cancelAnimationFrame(dragRaf);
-    dragRaf = 0;
-  }
-  if (dragTarget !== null) {
-    slideX.value = dragTarget;
-    dragTarget = null;
-  }
-};
-
-const queueDrag = (x) => {
-  dragTarget = x;
-  if (dragRaf) return;
-  dragRaf = requestAnimationFrame(() => {
-    dragRaf = 0;
-    if (dragTarget !== null) {
-      slideX.value = dragTarget;
-      dragTarget = null;
-    }
-  });
-};
-
-const onStagePointerDown = (e) => {
-  if (e.target.closest?.("button")) {
-    swipeStart = null; // 从箭头按钮上起手的手势交给按钮本身
-    return;
-  }
-  // 捕获指针：拖出舞台再松手也能收到 pointerup
-  try {
-    e.currentTarget.setPointerCapture?.(e.pointerId);
-  } catch {
-    /* 指针已失效时忽略 */
-  }
-  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  if (pointers.size === 2) {
-    // 第二指按下：放弃跟手翻页回中，捏合优先
-    pinchStart = { dist: pointerDist(), zoom: zoom.value };
-    swipeStart = null;
-    gestureMoved = false;
-    flushDrag();
-    dragging.value = false;
-    slideX.value = 0;
-  } else if (pointers.size === 1) {
-    swipeStart = { x: e.clientX, y: e.clientY, t: Date.now() };
-    panStartX = panX.value;
-    panStartY = panY.value;
-    gestureMoved = false;
-    dragNeighborDir = 0;
-    dragging.value = false;
-  }
-};
-
-const onStagePointerMove = (e) => {
-  const p = pointers.get(e.pointerId);
-  if (!p) return;
-  p.x = e.clientX;
-  p.y = e.clientY;
-  // 双指捏合：按起始距离比缩放（围绕舞台中心）
-  if (pointers.size === 2 && pinchStart && pinchStart.dist > 0) {
-    setZoom(pinchStart.zoom * (pointerDist() / pinchStart.dist));
-    return;
-  }
-  if (pointers.size !== 1 || !swipeStart) return;
-  const dx = e.clientX - swipeStart.x;
-  const dy = e.clientY - swipeStart.y;
-  if (Math.abs(dx) > 6 || Math.abs(dy) > 6) gestureMoved = true;
-  // 放大态：拖动 = 平移画面（保持原行为，不翻页）
-  if (zoom.value > 1) {
-    if (gestureMoved) {
-      panX.value = panStartX + dx;
-      panY.value = panStartY + dy;
-      clampPan();
-    }
-    return;
-  }
-  // 适应态：单指水平拖动 = 跟手翻页预览，竖向手势不接管
-  if (!gestureMoved || images.value.length < 2 || animating.value) return;
-  if (Math.abs(dx) <= Math.abs(dy)) return;
-  const dir = dx < 0 ? 1 : -1;
-  dragging.value = true;
-  if (dir !== dragNeighborDir) {
-    dragNeighborDir = dir;
-    slideDir.value = dir;
-    void loadNeighbor(dir); // 立即预置该方向的邻层，命中缓存时同帧就位
-  }
-  queueDrag(dx);
-};
-
-// 松手结算：位移或速度够就放行翻页，否则回弹。
-const finishDrag = (e) => {
-  flushDrag();
-  const dx = slideX.value;
-  const dy = e.clientY - swipeStart.y;
-  const dt = Date.now() - swipeStart.t;
-  const speed = Math.abs(dx) / Math.max(dt, 1);
-  const horizontal = Math.abs(dx) > Math.abs(dy);
-  const pass =
-    horizontal &&
-    dt <= SLOW_GESTURE_MS &&
-    (Math.abs(dx) >= SLIDE_SWIPE || (Math.abs(dx) >= SLIDE_FLICK && speed >= SLIDE_VELOCITY));
-  if (pass) {
-    suppressClick = true;
-    setTimeout(() => (suppressClick = false), 400);
-    void completeSwipe(dx < 0 ? 1 : -1);
-  } else {
-    void rebound();
-  }
-};
-
-const onStagePointerUp = (e) => {
-  pointers.delete(e.pointerId);
-  if (pointers.size === 0) {
-    if (!pinchStart && swipeStart) {
-      if (zoom.value > 1) {
-        // 放大态：本次手势是平移（或轻点）；有位移则抑制后续 click
-        if (gestureMoved) {
-          suppressClick = true;
-          setTimeout(() => (suppressClick = false), 400);
-        }
-      } else if (dragging.value) {
-        finishDrag(e);
-      }
-    }
-    pinchStart = null;
-    swipeStart = null;
-    gestureMoved = false;
-  } else if (pointers.size === 1 && pinchStart) {
-    // 捏合中一根手指抬起：本次捏合结束，剩余手指不再触发翻页/平移起点重置
-    pinchStart = null;
-    swipeStart = null;
-    gestureMoved = false;
-    suppressClick = true;
-    setTimeout(() => (suppressClick = false), 400);
-  }
-};
-
-const onStagePointerCancel = (e) => {
-  pointers.delete(e.pointerId);
-  if (pointers.size === 0) {
-    pinchStart = null;
-    swipeStart = null;
-    gestureMoved = false;
-    flushDrag();
-    if (dragging.value) void rebound();
-  }
-};
-
-// 画面单击不翻页：仅用于双击检测（滑动/捏合后的遗留 click 被 suppressClick 抑制）
-const onStageClick = (e) => {
-  if (e.target.closest?.("button")) return;
-  if (suppressClick) {
-    suppressClick = false;
-    lastClick = null;
-    return;
-  }
-  const now = Date.now();
-  const x = e.clientX;
-  const y = e.clientY;
-  if (lastClick && now - lastClick.t <= DBL_WINDOW && Math.abs(x - lastClick.x) <= 12 && Math.abs(y - lastClick.y) <= 12) {
-    lastClick = null;
-    applyDoubleClick();
-    return;
-  }
-  lastClick = { t: now, x, y };
-  // 延迟到双击窗口结束后判定为"单击"：命中双击则本次不切换悬浮栏
-  setTimeout(() => {
-    if (lastClick && now === lastClick.t) {
-      lastClick = null;
-      toggleChrome();
-    }
-  }, DBL_WINDOW + 30);
-};
+const {
+  onStagePointerDown,
+  onStagePointerMove,
+  onStagePointerUp,
+  onStagePointerCancel,
+  onStageClick,
+} = pointer;
 
 onMounted(async () => {
   alive = true;
@@ -801,9 +531,9 @@ onMounted(async () => {
 
 onUnmounted(() => {
   alive = false;
-  clearTimeout(bandTimer);
+  imageSource.dispose();
+  pointer.dispose();
   clearTimeout(pageTimer);
-  if (dragRaf) cancelAnimationFrame(dragRaf);
   exitSystemUIImmersive();
   // 保存当前看图位置（防抖定时器可能还没触发写盘）
   savePackPosition();
@@ -813,9 +543,10 @@ onUnmounted(() => {
   stageRef.value?.removeEventListener("wheel", onStageWheel);
   // 释放两层自持的 URL（gif/被淘汰的）；缓存内（回看可复用）的交给 displayCache
   for (const l of layers.value) releaseLayer(l);
-  displayCacheSetDisplayed();
+  syncDisplayed();
 });
 </script>
+
 
 <template>
   <div class="media-page" :class="{ 'show-chrome': showChrome }">

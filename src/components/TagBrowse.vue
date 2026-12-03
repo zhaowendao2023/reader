@@ -1,11 +1,8 @@
 <script setup>
-import { computed, ref, watch } from "vue";
 import { useNotification } from "naive-ui";
-import { invoke } from "@tauri-apps/api/core";
 import { useTags } from "../store/tags";
 import { useSettings } from "../store/settings";
 import { covers } from "../store/browserCache";
-import { tagColor, hexToRgba } from "../utils/tagColor";
 import { openSearchItem } from "../utils/open";
 import { closeContextMenu, openContextMenu, openGenericMenu, requestConfirm } from "../utils/contextMenu";
 import { buildItemMenu } from "../utils/itemMenu";
@@ -14,8 +11,11 @@ import { useCellLongPress } from "../utils/longPress";
 import { useLazyCovers } from "../utils/lazyCovers";
 import { createScrollRestorer } from "../utils/scrollAnchor";
 import { entranceActive, markEntrancePlayed } from "../utils/entranceOnce";
-import { byName, kindOfRow, nodeShape } from "../utils/libraryView";
-import { TAG_KINDS, TAG_KIND_ORDER, kindLabel, inferTagKind } from "../utils/tagKind";
+import { TAG_KINDS, kindLabel } from "../utils/tagKind";
+// 左栏标签云（utils/tagCloud）与结果区（utils/tagResults）各自独立；
+// 本组件保留改名/删除/右键菜单、滚动恢复与打开条目。
+import { useTagCloud } from "../utils/tagCloud";
+import { useTagResults } from "../utils/tagResults";
 import Icon from "./Icon.vue";
 import CoverCell from "./CoverCell.vue";
 
@@ -27,153 +27,39 @@ const notification = useNotification();
 const router = useRouter();
 const { editTags } = useItemActions();
 
-// 多选标签（AND 交集）：勾选多个标签，展示同时拥有全部选中标签的条目。
-const selectedTags = ref([]); // TagRow[]（来自 tagsStore.allTags 的引用）
-const items = ref([]);
-const parents = ref([]);
-const loading = ref(false);
-const renamingId = ref(null);
-const renameValue = ref("");
-const filterText = ref(""); // 标签云即时筛选（客户端）
-const previewTag = ref(null); // 未筛选时，展示“精选”最高频标签的条目
-let lastPreviewAt = 0;
-
+// 入场错峰只在首次进入播一次：取一次性快照传进标签云，后续重渲染不再补动画。
 const entering = entranceActive("tags");
 
-/* ===== 标签云派生 ===== */
-const sortedTags = computed(() =>
-  [...tagsStore.allTags].sort((a, b) => a.name.localeCompare(b.name, "zh-Hans-CN"))
-);
-const q = computed(() => filterText.value.trim().toLowerCase());
-const cloudTags = computed(() =>
-  q.value
-    ? sortedTags.value.filter((t) => t.name.toLowerCase().includes(q.value))
-    : sortedTags.value
-);
-const isSelected = (tag) => selectedTags.value.some((t) => t.id === tag.id);
+/* ===== 左栏标签云 ===== */
+const cloud = useTagCloud({ tagsStore, entering });
+const {
+  selectedTags,
+  filterText,
+  cloudTags,
+  kindGroups,
+  kindOf,
+  isSelected,
+  ensureKindHints,
+  toggleKindGroup,
+  isKindCollapsed,
+  tierOf,
+  chipStyle,
+  tagChipStyle,
+  toggleSelection,
+} = cloud;
 
-/* ===== 标签类型（kind）：入库优先，未设置时按标题启发式推测 ===== */
-const inferredKind = ref({}); // tagId -> kind（仅展示建议，不落库）
-const kindOf = (tag) => tag.kind || inferredKind.value[tag.id] || "";
-
-// 一次拉取所有「未定类型」标签的条目名样本 → 前端推断
-const ensureKindHints = async () => {
-  const needId = tagsStore.allTags.filter((t) => !t.kind).map((t) => t.id);
-  if (!needId.length) return;
-  try {
-    const samples = (await invoke("get_tag_samples", { tagIds: needId })) || [];
-    const next = { ...inferredKind.value };
-    for (const s of samples) {
-      const tag = tagsStore.allTags.find((t) => t.id === s.tagId);
-      if (tag && !tag.kind) next[s.tagId] = inferTagKind(tag.name, s.names || []);
-    }
-    inferredKind.value = next;
-  } catch (error) {
-    console.error("TAGS-KIND-HINTS-FAIL", error);
-  }
-};
-
-const kindHead = (kind) => TAG_KINDS.find((k) => k.value === kind) || TAG_KINDS[TAG_KINDS.length - 1];
-
-// 按 kind 分组（顺序：作者→系列→角色→题材→其它），供左侧面板分区展示
-const kindGroups = computed(() => {
-  const groups = TAG_KIND_ORDER.map((value) => ({
-    value,
-    label: kindHead(value).label,
-    tags: [],
-  }));
-  for (const tag of cloudTags.value) {
-    const g = groups.find((x) => x.value === kindOf(tag));
-    if (g && !g.tags.includes(tag)) g.tags.push(tag);
-  }
-  return groups.filter((g) => g.tags.length);
+/* ===== 结果区 ===== */
+const results = useTagResults({
+  selectedTags: () => selectedTags.value,
+  allTags: () => tagsStore.allTags,
+  observeCovers: () => observeCovers(),
 });
+const { items, loading, previewTag, loadPreview, refreshItems, resultsVisible, tagComics, tagPacks, tagFileGroups } =
+  results;
 
-/* ===== 分组折叠 ===== */
-// 标签页初次进入时收起所有分组，用户点击分组标题后再展开。
-const collapsedKinds = ref(new Set(TAG_KIND_ORDER));
-const toggleKindGroup = (kind) => {
-  const next = new Set(collapsedKinds.value);
-  if (next.has(kind)) next.delete(kind);
-  else next.add(kind);
-  collapsedKinds.value = next;
-};
-// 筛选时始终展开，避免匹配被折叠组藏住
-const isKindCollapsed = (kind) =>
-  !q.value && collapsedKinds.value.has(kind);
-
-// 计数 → 字号层级：重标签（≥5）更大，轻标签轻巧收起
-const tierOf = (tag) => (tag.count >= 5 ? "lg" : tag.count >= 2 ? "md" : "sm");
-
-// 每枚标签固定色（哈希推导），经 --c 供 CSS 的 color-mix 调制
-const chipStyle = (tag, i) => ({
-  "--c": tagColor(tag.name),
-  animationDelay: entering ? `${Math.min(i * 32, 420)}ms` : undefined,
-});
-const tagChipStyle = (name) => {
-  const c = tagColor(name);
-  return { color: c, background: hexToRgba(c, 0.12), borderColor: hexToRgba(c, 0.4) };
-};
-
-/* ===== 多选筛选 ===== */
-// 未筛选时，加载“精选”：条目最多的那个标签下的内容，填充浏览态
-const loadPreview = async () => {
-  const top = [...tagsStore.allTags].sort((a, b) => b.count - a.count)[0];
-  if (!top) {
-    items.value = [];
-    parents.value = [];
-    previewTag.value = null;
-    return;
-  }
-  // 短时间内的同标签重访不重复拉取（避免反复切页时刷新闪烁）
-  if (previewTag.value?.id === top.id && items.value.length && Date.now() - lastPreviewAt < 8000) {
-    return;
-  }
-  loading.value = true;
-  try {
-    const res = await invoke("get_tag_items", { tagIds: [top.id], limit: 100 });
-    previewTag.value = top;
-    items.value = res.items || [];
-    parents.value = res.parents || [];
-    lastPreviewAt = Date.now();
-  } catch (error) {
-    console.error("TAGS-PREVIEW-FAIL", error);
-    items.value = [];
-    parents.value = [];
-  } finally {
-    loading.value = false;
-    observeCovers();
-  }
-};
-
-const refreshItems = async () => {
-  if (!selectedTags.value.length) {
-    previewTag.value = null; // 强制重拉精选，确保回到浏览态时数据干净
-    await loadPreview();
-    return;
-  }
-  loading.value = true;
-  try {
-    const res = await invoke("get_tag_items", {
-      tagIds: selectedTags.value.map((t) => t.id),
-      limit: 100,
-    });
-    items.value = res.items || [];
-    parents.value = res.parents || [];
-  } catch (error) {
-    console.error("TAGS-GET-ITEMS-FAIL", error);
-    items.value = [];
-    parents.value = [];
-  } finally {
-    loading.value = false;
-    observeCovers();
-  }
-};
-
+/* ===== 选择：状态在标签云，重载在结果区 ===== */
 const toggleTag = async (tag) => {
-  const i = selectedTags.value.findIndex((t) => t.id === tag.id);
-  if (i >= 0) selectedTags.value.splice(i, 1);
-  else selectedTags.value.push(tag);
+  toggleSelection(tag);
   await refreshItems();
 };
 
@@ -182,61 +68,10 @@ const clearSelection = () => {
   refreshItems();
 };
 
-const resultsVisible = computed(() => selectedTags.value.length > 0 || !!previewTag.value);
-
-/* ===== 结果分组（与搜索页同款三段式） ===== */
-const tagComics = computed(() =>
-  items.value
-    .filter((r) => r.kind === "comic")
-    .map((r) => ({
-      name: r.name,
-      key: r.pathKey,
-      path: r.pathKey,
-      pathKey: r.pathKey,
-      ext: r.ext || "",
-      kind: "comic",
-      folder: r.folder,
-      dir: r.parentPath || r.pathKey,
-    }))
-    .sort(byName)
-);
-
-const tagPacks = computed(() =>
-  items.value
-    .filter((r) => r.kind === "pack" || r.kind === "group")
-    .map((r) => {
-      const k = r.kind === "group" ? { kind: "group", ext: "group" } : kindOfRow(r);
-      return nodeShape(r, r.folder || "", k.kind, k.ext);
-    })
-    .sort(byName)
-);
-
-const tagFileGroups = computed(() => {
-  const groups = new Map();
-  for (const f of items.value) {
-    if (f.kind !== "video" && f.kind !== "image") continue;
-    const parentKey = f.parentPath || "";
-    if (!groups.has(parentKey)) {
-      const parent = parents.value.find((p) => p.pathKey === parentKey);
-      groups.set(parentKey, {
-        parentPath: parentKey,
-        parentName:
-          parent?.name ||
-          String(parentKey).split(/[\\/]/).filter(Boolean).pop() ||
-          "未知目录",
-        files: [],
-      });
-    }
-    groups.get(parentKey).files.push(f);
-  }
-  const list = Array.from(groups.values());
-  for (const g of list) g.files.sort(byName);
-  return list.sort((a, b) =>
-    a.parentName.localeCompare(b.parentName, "zh-Hans-CN", { numeric: true })
-  );
-});
-
 /* ===== 标签重命名 / 删除 ===== */
+const renamingId = ref(null);
+const renameValue = ref("");
+
 const startRename = (tag) => {
   renamingId.value = tag.id;
   renameValue.value = tag.name;
@@ -459,6 +294,7 @@ onUnmounted(() => {
   lazyCovers.reset();
 });
 </script>
+
 
 <template>
   <div

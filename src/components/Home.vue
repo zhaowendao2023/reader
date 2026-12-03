@@ -2,24 +2,16 @@
 import { useBooks } from "../store/loadBooks";
 import { useSettings } from "../store/settings";
 import { useUI } from "../store/ui";
-import {
-  covers,
-  canonKey,
-  scrollMemory,
-  prefetchCovers,
-  libraryVersion,
-} from "../store/browserCache";
-import { byName, kindOfRow, nodeShape } from "../utils/libraryView";
+import { covers, canonKey, scrollMemory, prefetchCovers } from "../store/browserCache";
 import { openComic, openLibraryItem, openMediaPack } from "../utils/open";
-import { scanAndSyncFavorite } from "../utils/mediaScan";
 import { entranceActive, markEntrancePlayed } from "../utils/entranceOnce";
 import { createScrollRestorer } from "../utils/scrollAnchor";
-import { invoke } from "@tauri-apps/api/core";
 import { closeContextMenu, openContextMenu, openGenericMenu } from "../utils/contextMenu";
 import { buildItemMenu } from "../utils/itemMenu";
 import { useItemActions } from "../utils/itemActions";
 import { useCellLongPress } from "../utils/longPress";
 import { useLazyCovers } from "../utils/lazyCovers";
+import { useHomeLibrary } from "../utils/homeLibrary";
 import Icon from "./Icon.vue";
 import CoverCell from "./CoverCell.vue";
 
@@ -35,10 +27,6 @@ const { copyPath, revealPath, requestDelete, editTags } = useItemActions();
 
 // 聚合类型：hub = 双卡片主界面；comics = 全量漫画；media = 影视图集
 const mode = ref("hub");
-const comics = ref([]);
-const media = ref([]);
-const mediaGroups = ref([]);
-const scanning = ref(false);
 const pageRef = ref(null);
 const homeScrollKey = () => `home:${mode.value}`;
 const homeScroll = createScrollRestorer({
@@ -48,154 +36,59 @@ const homeScroll = createScrollRestorer({
   memory: scrollMemory,
   anchorSelector: ".book-cell[data-key]",
 });
-// 骨架屏/异步扫描会让 scrollHeight 暂时塌缩；快照必须在切换前冻结，不能事后回读。
 const freezeHomeScroll = () => homeScroll.checkpoint();
 const restorePageScroll = (snapshot) => homeScroll.restoreAfterRender({ snapshot });
 // 首次进入时保留少量错峰动画作为视觉反馈，避免让整本书库同时运行动画。
 const ENTRANCE_CARD_LIMIT = 24;
 const shouldReveal = (index, key) => entranceActive(key) && index < ENTRANCE_CARD_LIMIT;
 
-// 冷路径（空库/索引未初始化/读取失败）：重扫全部收藏夹写回索引，再统一从
-// 索引行重建视图。视图模型只保留 applyLibrary 一份，扫描结果不再单独拼一遍，
-// 避免两条路径的展开语义（收藏根为媒体包时展开子目录 + 直接媒体）各写一遍。
-const scanAll = async () => {
-  const dirs = favoriteDirs.value;
-  let rows = null;
-  try {
-    rows = await invoke("list_items");
-  } catch (error) {
-    console.error("list_items failed:", error);
-  }
-  await Promise.all(
-    dirs.map((dir) =>
-      scanAndSyncFavorite(dir, rows).catch((error) => {
-        console.error("scan failed:", dir.path, error);
-      })
-    )
-  );
-  // 这里只重建视图，不向上抛：scanAll 也是 loadLibrary 失败后的兜底路径，
-  // 再抛会让兜底本身变成未捕获的 rejection。
-  try {
-    applyLibrary(await invoke("list_items"));
-  } catch (error) {
-    console.error("reload library rows failed:", error);
-  }
-};
+/* ===== 库数据（扫描 → 落库 → 建视图，见 utils/homeLibrary）===== */
+// 数据首轮回填后才调用 observeCovers / 恢复滚动，届时下方 lazyCovers 已初始化。
+const { comics, media, mediaGroups, scanning } = useHomeLibrary({
+  favoriteDirs: () => favoriteDirs.value,
+  freezeScroll: freezeHomeScroll,
+  restoreScroll: restorePageScroll,
+  observeCovers: () => observeCovers(),
+});
 
-// Rebuild the in-memory view model (comics / media / mediaGroups) from DB rows.
-const applyLibrary = (rows) => {
-  const comicMap = new Map();
-  const groups = [];
-  const favRows = rows.filter((r) => r.kind === "favorite");
-  for (const dir of favoriteDirs.value) {
-    const favKey = canonKey(dir.path);
-    const favRow = favRows.find((r) => r.pathKey === favKey);
-    if (!favRow) continue;
-    if (favRow.mediaType) {
-      // 收藏根自身直接含媒体（pack）：展开为 子目录 + 直接媒体文件 条目，
-      // 与 scanAll 的展开语义一致（聚合内容而非收藏夹本身）
-      const items = rows
-        .filter(
-          (r) =>
-            r.parentPath === favKey &&
-            (r.kind === "pack" || r.kind === "group" || r.kind === "video" || r.kind === "image")
-        )
-        .map((r) => {
-          if (r.kind === "video" || r.kind === "image") {
-            return nodeShape(r, dir.name, r.kind, r.ext || "video");
-          }
-          const k = kindOfRow(r);
-          return nodeShape(r, dir.name, k.kind, k.ext);
-        });
-      if (!items.length) continue;
-      groups.push({ path: dir.path, name: dir.name, items, compact: true });
-      continue;
-    }
-    const items = rows
-      .filter((r) => r.parentPath === favKey && (r.kind === "pack" || r.kind === "group"))
-      .map((r) => {
-        const k = kindOfRow(r);
-        return nodeShape(r, dir.name, k.kind, k.ext);
-      });
-    if (!items.length) continue;
-    groups.push({ path: dir.path, name: dir.name, items, compact: false });
-  }
-  for (const r of rows) {
-    if (r.kind !== "comic" || !r.folder) continue;
-    comicMap.set(r.pathKey, {
-      name: r.name,
-      key: r.pathKey,
-      path: r.pathKey,
-      ext: r.ext || "",
-      kind: "comic",
-      folder: r.folder,
-      dir: r.parentPath || r.pathKey,
-    });
-  }
-  comics.value = Array.from(comicMap.values()).sort(byName);
-  mediaGroups.value = groups.sort(byName);
-  media.value = groups.flatMap((g) => g.items).sort(byName);
-};
-
-// Startup: read the library from SQLite. Only scan + sync when the DB is
-// empty or a favorite is not in it yet (e.g. right after adding one).
-const loadLibrary = async () => {
-  const restorePoint = freezeHomeScroll();
-  scanning.value = true;
-  try {
-    const [rows, meta] = await Promise.all([invoke("list_items"), invoke("library_meta")]);
-    // Empty DB, or a DB that only has the legacy import (never scanned yet):
-    // do a full scan + sync. Otherwise restore straight from SQLite.
-    if (!rows.length || !meta.synced) {
-      await scanAll();
-    } else {
-      applyLibrary(rows);
-      const favRows = rows.filter((r) => r.kind === "favorite");
-      const stale = favoriteDirs.value.filter((d) => {
-        const row = favRows.find((r) => r.pathKey === canonKey(d.path));
-        // 收藏夹行不存在，或从未被扫描过（created_at == updated_at，比如刚
-        // add_favorite 只建了行、还没扫内容）→ 需要补扫。
-        return !row || row.updatedAt === row.createdAt;
-      });
-      if (stale.length) {
-        // 只补扫新增的收藏夹，不要全库重扫：其余收藏夹 mtime 未变时
-        // scanFavoriteTree 直接走 DB 快路径，不做深层 readDir。
-        for (const dir of stale) {
-          try {
-            await scanAndSyncFavorite(dir);
-          } catch (error) {
-            console.error("scan failed:", dir.path, error);
-          }
-        }
-        const freshRows = await invoke("list_items");
-        applyLibrary(freshRows);
-      }
-    }
-  } catch (error) {
-    console.error("load library failed:", error);
-    await scanAll();
-  } finally {
-    scanning.value = false;
-  }
-  observeCovers();
-  await restorePageScroll(restorePoint);
-};
-
-watch(
-  () => favoriteDirs.value.map((d) => d.path).join("\u0000"),
-  () => loadLibrary(),
-  { immediate: true }
-);
-
-let lastLibraryVersion = libraryVersion.value;
-watch(
-  () => libraryVersion.value,
-  (v) => {
-    if (v === lastLibraryVersion) return;
-    lastLibraryVersion = v;
-    loadLibrary();
-  }
-);
+// 双卡片：两张卡的结构与类名完全一致，差异只有编号/字形/图标/文案/统计。
+// 写成数据而不是两段模板，避免改一处漏一处。
+const hubCards = computed(() => [
+  {
+    key: "comic",
+    variant: "comic",
+    no: "A — 01",
+    glyph: "漫",
+    icon: "book-open",
+    kicker: "COMICS",
+    kickerNote: "全集",
+    title: "漫画",
+    desc: "所有收藏的漫画，在这里一册不落",
+    count: comics.value.length,
+    countUnit: "部作品",
+    extra: favoriteDirs.value.length,
+    extraUnit: "个收藏夹",
+    delay: "0ms",
+    target: "comics",
+  },
+  {
+    key: "media",
+    variant: "media",
+    no: "B — 02",
+    glyph: "影",
+    icon: "film",
+    kicker: "MEDIA",
+    kickerNote: "放映",
+    title: "影视图集",
+    desc: "影像与图集，一页尽览",
+    count: media.value.length,
+    countUnit: "部作品",
+    extra: mediaGroups.value.length,
+    extraUnit: "个目录",
+    delay: "110ms",
+    target: "media",
+  },
+]);
 
 const enter = (kind) => {
   mode.value = kind;
@@ -360,75 +253,43 @@ onUnmounted(() => {
 
       <div class="hub-grid">
         <button
-          class="hub-card hub-card--comic"
-          :class="{ reveal: entranceActive('home.hub') }"
-          :style="entranceActive('home.hub') ? { animationDelay: '0ms' } : undefined"
-          @click="enter('comics')"
+          v-for="card in hubCards"
+          :key="card.key"
+          class="hub-card"
+          :class="[`hub-card--${card.variant}`, { reveal: entranceActive('home.hub') }]"
+          :style="entranceActive('home.hub') ? { animationDelay: card.delay } : undefined"
+          @click="enter(card.target)"
         >
           <div class="hub-art">
-            <span class="hub-art-no mono">A — 01</span>
-            <span class="hub-art-glyph" aria-hidden="true">漫</span>
+            <span class="hub-art-no mono">{{ card.no }}</span>
+            <span class="hub-art-glyph" aria-hidden="true">{{ card.glyph }}</span>
             <span class="hub-art-tile">
-              <Icon id="book-open" :size="38" class="hub-ico" :stroke-width="1.5" />
+              <Icon :id="card.icon" :size="38" class="hub-ico" :stroke-width="1.5" />
             </span>
             <span class="hub-art-line"></span>
           </div>
           <div class="hub-body">
             <div class="hub-kicker mono">
-              <span>COMICS</span>
+              <span>{{ card.kicker }}</span>
               <i></i>
-              <span>全集</span>
+              <span>{{ card.kickerNote }}</span>
             </div>
-            <div class="hub-name">漫画</div>
-            <p class="hub-desc">所有收藏的漫画，在这里一册不落</p>
+            <div class="hub-name">{{ card.title }}</div>
+            <p class="hub-desc">{{ card.desc }}</p>
             <div class="hub-foot">
               <div class="hub-stats mono">
-                <span class="hub-num">{{ scanning ? "…" : comics.length }}</span>
-                <span class="hub-stat-label">部作品</span>
+                <span class="hub-num">{{ scanning ? "…" : card.count }}</span>
+                <span class="hub-stat-label">{{ card.countUnit }}</span>
                 <i></i>
-                <span class="hub-num">{{ favoriteDirs.length }}</span>
-                <span class="hub-stat-label">个收藏夹</span>
-              </div>
-              <span class="hub-go"><Icon id="arrow-right" :size="17" /></span>
-            </div>
-          </div>
-        </button>
-
-        <button
-          class="hub-card hub-card--media"
-          :class="{ reveal: entranceActive('home.hub') }"
-          :style="entranceActive('home.hub') ? { animationDelay: '110ms' } : undefined"
-          @click="enter('media')"
-        >
-          <div class="hub-art">
-            <span class="hub-art-no mono">B — 02</span>
-            <span class="hub-art-glyph" aria-hidden="true">影</span>
-            <span class="hub-art-tile">
-              <Icon id="film" :size="38" class="hub-ico" :stroke-width="1.5" />
-            </span>
-            <span class="hub-art-line"></span>
-          </div>
-          <div class="hub-body">
-            <div class="hub-kicker mono">
-              <span>MEDIA</span>
-              <i></i>
-              <span>放映</span>
-            </div>
-            <div class="hub-name">影视图集</div>
-            <p class="hub-desc">影像与图集，一页尽览</p>
-            <div class="hub-foot">
-              <div class="hub-stats mono">
-                <span class="hub-num">{{ scanning ? "…" : media.length }}</span>
-                <span class="hub-stat-label">部作品</span>
-                <i></i>
-                <span class="hub-num">{{ mediaGroups.length }}</span>
-                <span class="hub-stat-label">个目录</span>
+                <span class="hub-num">{{ card.extra }}</span>
+                <span class="hub-stat-label">{{ card.extraUnit }}</span>
               </div>
               <span class="hub-go"><Icon id="arrow-right" :size="17" /></span>
             </div>
           </div>
         </button>
       </div>
+
     </template>
 
     <!-- 聚合视图 -->

@@ -116,6 +116,51 @@
     matchedTags: [],
   });
 
+  // ===== 标签夹具（tags.rs 的内存替身）=====
+  // 标签在 Rust 侧是 items 表上的多对多关系，mock 没有写入口，因此按条目在库里的
+  // 序号派生一份稳定映射：同一份库每次得到同一组标签与计数，只用于标签页的
+  // 布局/交互走查（不是真实标签语义，别拿它判断搜索/推荐）。
+  const TAG_SEED = [
+    { name: "日漫", kind: "genre" },
+    { name: "全彩", kind: "genre" },
+    { name: "单行本", kind: "genre" },
+    { name: "日常", kind: "genre" },
+    { name: "悬疑", kind: "genre" },
+    { name: "短篇", kind: "genre" },
+    { name: "测试系列", kind: "series" },
+    { name: "测试作者", kind: "author" },
+    { name: "封面集", kind: "" },
+    { name: "合集", kind: "" },
+  ];
+  // 可变：rename/delete/set_kind 会改动它；count 每次现算，不缓存。
+  const tagRows = TAG_SEED.map((t) => ({ ...t, deleted: false }));
+
+  const taggedRows = () =>
+    Array.from(itemsTable.values())
+      .filter((r) => ["comic", "pack", "group", "video", "image"].includes(r.kind))
+      .sort((a, b) => String(a.pathKey).localeCompare(String(b.pathKey)));
+
+  // 每个条目固定挂 2-3 个标签，且第一条恒定挂「日漫」，保证它计数最高、
+  // 标签页的「精选」浏览态一定有内容。
+  const buildTagState = () => {
+    const rows = taggedRows();
+    const tags = tagRows
+      .map((t, i) => ({ id: i + 1, name: t.name, kind: t.kind, count: 0, deleted: t.deleted }))
+      .filter((t) => !t.deleted);
+    const links = new Map();
+    rows.forEach((r, idx) => {
+      const ids = new Set([tags[0]?.id]);
+      ids.add(tags[idx % tags.length].id);
+      ids.add(tags[(idx * 3 + 2) % tags.length].id);
+      links.set(r.pathKey, ids);
+      for (const id of ids) {
+        const t = tags.find((x) => x.id === id);
+        if (t) t.count++;
+      }
+    });
+    return { rows, tags: tags.map(({ deleted, ...t }) => t), links };
+  };
+
   // ===== mpv 假状态：浏览器里也能完整渲染播放器 UI =====
   const mpvState = {
     playing: true,
@@ -156,6 +201,58 @@
         return Array.from(itemsTable.values()).map((r) => JSON.parse(JSON.stringify(r)));
       case "library_meta":
         return { synced: itemsTable.size > 0 };
+
+      // ===== 标签（tags.rs 的内存替身，见上方 TAG_SEED）=====
+      case "list_tags":
+        return JSON.parse(JSON.stringify(buildTagState().tags));
+      case "get_tag_items": {
+        const want = (args.tagIds || []).map(Number);
+        const state = buildTagState();
+        const matched = state.rows.filter((r) =>
+          want.every((id) => state.links.get(r.pathKey)?.has(id))
+        );
+        const items = matched.slice(0, Number(args.limit) || 100).map((r) =>
+          JSON.parse(
+            JSON.stringify({
+              ...r,
+              matchedTags: want.map((id) => state.tags.find((t) => t.id === id)?.name).filter(Boolean),
+            })
+          )
+        );
+        // 单文件命中要给父目录行，结果区才能按「在 xx 中」分组
+        const parentKeys = new Set(items.map((r) => r.parentPath).filter(Boolean));
+        const parents = Array.from(itemsTable.values())
+          .filter((r) => parentKeys.has(r.pathKey))
+          .map((r) => JSON.parse(JSON.stringify(r)));
+        return { items, parents };
+      }
+      case "get_tag_samples": {
+        const state = buildTagState();
+        return (args.tagIds || []).map((tagId) => ({
+          tagId: Number(tagId),
+          names: state.rows
+            .filter((r) => r.kind === "comic" && state.links.get(r.pathKey)?.has(Number(tagId)))
+            .map((r) => r.name)
+            .slice(0, 60),
+        }));
+      }
+      case "rename_tag": {
+        const tag = tagRows[Number(args.tagId) - 1];
+        if (tag) tag.name = String(args.name || "").trim();
+        return null;
+      }
+      case "delete_tag": {
+        const tag = tagRows[Number(args.tagId) - 1];
+        if (tag) tag.deleted = true;
+        return null;
+      }
+      case "set_tag_kind": {
+        const tag = tagRows[Number(args.tagId) - 1];
+        // 与 Rust normalize_kind 一致：只认四种，其余归空
+        const kind = (args.kind || "").trim();
+        if (tag) tag.kind = ["author", "series", "character", "genre"].includes(kind) ? kind : "";
+        return null;
+      }
 
       // ===== fs =====
       case "plugin:fs|read_dir": {
@@ -249,7 +346,11 @@
         const entry = list && list.find((e) => !e.isDir && norm(e.name) === name);
         if (!entry) throw new Error("mock: read_file not found " + p);
         const bytes = await getBytes(entry.ref);
-        return bytes.buffer;
+        // 必须返回副本：封面 worker 用 transferable 零拷贝收发字节，真机每次 invoke
+        // 都是新 buffer，而 mock 的 bytesCache 是跨调用共享的——直接把缓存 buffer
+        // 交出去会被 transfer 掉，后续读到 detached ArrayBuffer（看图页会报
+        // "Cannot perform Construct on a detached ArrayBuffer"）。
+        return bytes.buffer.slice(0);
       }
       case "plugin:fs|write_file":
         return null;

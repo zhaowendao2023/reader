@@ -19,7 +19,7 @@
 | `src/router/index.js` | 路由表；外壳页面的导航项由路由 `meta.nav` 生成，`LayOut` 只负责外壳与 `RouterView` |
 | `src/components/` | 视图与交互：`LayOut`（外壳/导航）、`Home`（全量聚合）、`Display`（收藏分组）、`FileBrowser`、`SearchPage`、`TagBrowse`、`Settings`、`ComicReading`/`EpubReading`/`MobiReading`、`VideoPlayer`、`MediaViewer`、`MediaPack`；`BookCover`/`MediaCover` 是封面卡，`CoverCell` 是列表页共用的封面单元格（内含封面卡 + 名称）；页面的 scoped 样式与本页同名外置（`Home.scss`、`Display.scss`、`MediaViewer.scss`、`VideoPlayer.scss`、`TagBrowse.css`），SFC 只保留模板与逻辑 |
 | `src/js/` | 格式解析：`read.js`（打开入口）、`comic-book.js`、`epub.js`、`mobi.js`；`vendor/fflate.js` 供 MOBI 解压 |
-| `src/utils/` | 数据与性能：`itemKey.js`（路径 key 与 `items.id` 的唯一入口）、`libraryView.js`（`ItemRow` → 卡片节点/排序）、`open.js`（打开条目的路由入口）、`itemMenu.js`（右键/长按菜单）、`bookData.js`（书籍/封面对外入口）、`coverCache.js`（封面内存+磁盘缓存与批量读取）、`coverExtract.js`（按媒体类型提取封面）、`videoSession.js`（视频播放会话：命令/轮询/续播/音量倍速）、`mediaScan.js`（扫描 + 索引 + `scanAndSyncFavorite`）、`progress.js`、`itemActions.js` |
+| `src/utils/` | 数据与性能：`itemKey.js`（路径 key 与 `items.id` 的唯一入口）、`libraryView.js`（`ItemRow` → 卡片节点/排序）、`open.js`（打开条目的路由入口）、`itemMenu.js`（右键/长按菜单）、`bookData.js`（书籍/封面对外入口）、`coverCache.js`（封面内存+磁盘缓存与批量读取）、`coverExtract.js`（按媒体类型提取封面）、`mediaScan.js`（扫描 + 索引 + `scanAndSyncFavorite`）、`progress.js`、`itemActions.js`。页面专属逻辑按「SFC 只留编排与视图」下沉：`homeLibrary.js`（扫描→落库→建视图）、`tagCloud.js`（标签云派生与选择）、`tagResults.js`（结果加载与三段分组）、`videoSession.js`（播放命令/轮询/续播）、`playbackHud.js`（播放 HUD 状态）、`videoGestures.js`（触屏手势/长按倍速/单击双击仲裁）、`videoKeys.js`（键盘快捷键）、`viewerImageSource.js`（看图原图缓存/预取/缩放档位）、`viewerPointer.js`（看图指针手势与双击） |
 | `src/store/` | Pinia：`loadBooks`（书库/收藏夹/主题）、`settings`（偏好）、`tags`、`browserCache`（目录/封面/滚动缓存） |
 | `src-tauri/src/` | `lib.rs`（命令注册）、`db.rs`（SQLite 与迁移）、`sync.rs`（索引/搜索）、`tags.rs`、`mpv.rs`（Windows 播放）、`video.rs`（Android 桥接）、`import.rs`（旧 `store.bin` 迁移）、`paths.rs` |
 | `src-tauri/migrations/` | 迁移 SQL：items/progress（v1）、tags（v3）、tag kind（v4） |
@@ -68,5 +68,5 @@
 2. `src/utils/mediaScan.js` 的 mtime 快路径 + `src-tauri/src/sync.rs` 的 `sync_favorite_inner`。
 3. `src/js/read.js` + `src/js/comic-book.js`。
 4. `src/utils/bookData.js` → `coverCache.js` / `coverExtract.js` 的封面流水线。
-5. `src/components/VideoPlayer.vue` + `src/utils/videoSession.js` + `mpv.rs` / `video.rs`。
+5. `src/components/VideoPlayer.vue` + `src/utils/videoSession.js` + `videoGestures.js` / `videoKeys.js` / `playbackHud.js` + `mpv.rs` / `video.rs`。
 6. `src/components/Reading.vue`。
