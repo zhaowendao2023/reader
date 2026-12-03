@@ -2,6 +2,11 @@
 (() => {
   if (window.__TAURI_INTERNALS__) return;
 
+  // 严格模式（ui-test.html?strict=1）：未实现的命令直接抛错而不是只 warn。
+  // 两种模式都把未实现的命令记进 __UI_MOCK__.unhandled，供场景验证断言为空。
+  const strict = /[?&]strict=1/.test(location.search) || window.__MOCK_STRICT__ === true;
+  const unhandled = [];
+
   const norm = (p) => String(p).replace(/\//g, "\\").toLowerCase();
   const normEnd = (p) => {
     let s = norm(p);
@@ -91,6 +96,9 @@
     ],
     mobileRoot: null,
   };
+
+  // 阅读进度：get_progress / save_progress_map 的内存替身
+  const progressRows = new Map();
 
   const callbacks = new Map();
   let cbSeq = 1;
@@ -201,6 +209,68 @@
         return Array.from(itemsTable.values()).map((r) => JSON.parse(JSON.stringify(r)));
       case "library_meta":
         return { synced: itemsTable.size > 0 };
+      case "search_items": {
+        const q = String(args.query || "").trim().toLowerCase();
+        const limit = Number(args.limit) || 60;
+        const rows = Array.from(itemsTable.values());
+        const items = rows
+          .filter((r) => q && String(r.name || "").toLowerCase().includes(q))
+          .slice(0, limit)
+          .map((r) => ({ ...r, matchedTags: [] }));
+        // 单文件命中按父目录聚合，SearchPage 需要父目录行才能显示「在 xx 中」
+        const parentKeys = new Set(items.map((r) => r.parentPath).filter(Boolean));
+        const parents = rows.filter((r) => parentKeys.has(r.pathKey)).map((r) => ({ ...r }));
+        return { items, parents };
+      }
+      case "get_progress":
+        return Array.from(progressRows.values()).map((r) => ({ ...r }));
+      case "save_progress_map": {
+        const entries = args.entries || [];
+        for (const e of entries) {
+          progressRows.set(e.itemId, {
+            itemId: e.itemId,
+            kind: e.kind,
+            page: e.page ?? null,
+            position: e.position ?? null,
+            updatedAt: e.ts ?? Date.now(),
+          });
+        }
+        return entries.length;
+      }
+      case "get_item_tags":
+        return [];
+      case "set_item_tags":
+        return [];
+      case "read_dir_meta": {
+        const dir = findDir(args.path);
+        if (!dir) throw new Error("mock: dir not found " + args.path);
+        return {
+          selfMtime: null,
+          entries: dir.map((e) => ({ name: e.name, isDir: !!e.isDir, mtime: null })),
+        };
+      }
+      case "read_cover_cache_batch": {
+        // mock 没有磁盘封面缓存：全部按 MISSING 返回，上层回退到现提取
+        const n = (args.entries || []).length;
+        const buf = new ArrayBuffer(n * 4);
+        new Uint32Array(buf).fill(0xffffffff);
+        return buf;
+      }
+      // 原生解压在 mock 里没有实现；read.js 捕获后回退 zip.js，不算「未处理命令」
+      case "read_cbz_entry":
+        throw new Error("mock: read_cbz_entry 未实现（回退 zip.js）");
+      case "get_primary_storage_path":
+        return "F:\\";
+      case "check_all_files_access":
+        return true;
+      case "open_all_files_access_settings":
+        return null;
+      case "get_system_bar_insets":
+        return { top: 0, bottom: 0 };
+      case "set_system_bars":
+        return null;
+      case "force_rescan":
+        return null;
 
       // ===== 标签（tags.rs 的内存替身，见上方 TAG_SEED）=====
       case "list_tags":
@@ -354,6 +424,36 @@
       }
       case "plugin:fs|write_file":
         return null;
+      case "plugin:fs|read_text_file": {
+        // 封面清单在 AppData，mock 没有这套目录：按「文件不存在」返回空串，
+        // 上层 JSON.parse 失败后走空清单分支
+        const k = normEnd(args.path);
+        const parts = k.split("\\");
+        const name = parts.pop();
+        const list = FS[parts.join("\\")];
+        const entry = list && list.find((e) => !e.isDir && norm(e.name) === name);
+        if (!entry) return "";
+        return new TextDecoder().decode(await getBytes(entry.ref));
+      }
+      case "plugin:fs|stat": {
+        const k = normEnd(args.path);
+        const parts = k.split("\\");
+        const name = parts.pop();
+        const list = FS[parts.join("\\")];
+        const entry = list && list.find((e) => !e.isDir && norm(e.name) === name);
+        if (!entry) throw new Error("mock: stat not found " + args.path);
+        const bytes = await getBytes(entry.ref);
+        return {
+          isFile: true,
+          isDirectory: false,
+          isSymlink: false,
+          size: bytes.byteLength,
+          mtime: null,
+          atime: null,
+          birthtime: null,
+          readonly: false,
+        };
+      }
 
       // ===== path =====
       case "plugin:path|extname": {
@@ -371,6 +471,9 @@
         const i = p.lastIndexOf("/");
         return i < 0 ? "." : p.slice(0, i).replace(/\//g, "\\");
       }
+      // baseDir 解析：mock 没有 AppData 目录树，原样返回传入路径
+      case "plugin:path|resolve_directory":
+        return String(args.path || "");
 
       // ===== store =====
       case "plugin:store|load": {
@@ -446,6 +549,16 @@
       case "mpv_stop_all":
       case "mpv_release":
         return null;
+      // 无真实解码器：显式失败，封面链路会回退到占位/跳过
+      case "mpv_grab_frame":
+        throw new Error("mock: mpv_grab_frame 未实现");
+      case "plugin:window|set_background_color":
+      case "plugin:window|show":
+      case "plugin:window|set_focus":
+      case "plugin:fs|rename":
+        return null;
+      case "plugin:window|is_fullscreen":
+        return false;
       case "mpv_get_volume":
         return Number(mockData.volume ?? 100);
       case "mpv_set_volume":
@@ -455,9 +568,12 @@
         mpvState.speed = Math.max(0.5, Math.min(2, Number(args.speed) || 1));
         return mpvState.speed;
 
-      default:
+      default: {
+        unhandled.push(cmd);
         console.warn("[mock] unhandled invoke", cmd, args);
+        if (strict) throw new Error("[mock] unhandled invoke: " + cmd);
         return null;
+      }
     }
   };
 
@@ -474,6 +590,6 @@
     metadata: { currentWindow: { label: "main", width: 1080, height: 720 } },
     convertFileSrc: (p) => p,
   };
-  window.__UI_MOCK__ = { ready: true };
+  window.__UI_MOCK__ = { ready: true, strict, unhandled };
   console.log("[mock] Tauri internals mocked");
 })();

@@ -36,3 +36,8 @@ scripts/_*.mjs
 
 # 本地测试数据
 testdata/
+
+# Playwright 产物（失败现场、报告、trace）
+test-results/
+playwright-report/
+blob-report/
