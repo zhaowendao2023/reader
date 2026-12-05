@@ -25,6 +25,12 @@ const saveCss = () => booksStore.setCss();
 
 const quit = async () => {
   try {
+    // 阅读页由来源页 push 进入：能回退就回退，避免把阅读页留在历史里，
+    // 否则来源页自己的「返回」会沿历史再次打开这本书。
+    if (window.history.state?.back) {
+      router.back();
+      return;
+    }
     const from = route.query.from;
     const back = route.query.back;
     const scope = route.query.scope;

@@ -17,7 +17,7 @@ app.mount('#app');
  * 路由 SPA，WebView 原生历史不可靠，返回目标由 Vue Router 路由栈判定：
  *   主界面（/）→ 返回 "exit" 让原生退出；其它顶层页 → 回主界面；子页面 → 沿路由栈回退。
  */
-const TOP_PAGES = new Set(['/', '/shelf', '/browse', '/search', '/tags', '/settings']);
+const TOP_PAGES = new Set(['/', '/shelf', '/browse', '/search', '/tags', '/settings', '/recent']);
 const backStack = [];
 let backActive = false;
 
@@ -46,7 +46,7 @@ window.__handleAndroidBack = () => {
     return 'exit';
   }
   if (TOP_PAGES.has(cur)) {
-    // 顶层页（收藏/文件夹/搜索/标签/设置）→ 回主界面
+    // 顶层页（收藏/文件夹/搜索/标签/设置/最近）→ 回主界面
     backStack.length = 0;
     goHome();
     return;
