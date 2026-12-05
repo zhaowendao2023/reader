@@ -10,6 +10,7 @@ import { createScrollRestorer } from "../utils/scrollAnchor";
 import { tagColor, hexToRgba } from "../utils/tagColor";
 import { entranceActive, markEntrancePlayed } from "../utils/entranceOnce";
 import { byName, kindOfRow, nodeShape } from "../utils/libraryView";
+import { readingProgressOf } from "../utils/progress";
 
 defineOptions({ name: "SearchPage" });
 
@@ -28,6 +29,7 @@ const searchComics = computed(() =>
   ui.searchItems
     .filter((r) => r.kind === "comic")
     .map((r) => ({
+      id: r.id,
       name: r.name,
       key: r.pathKey,
       path: r.pathKey,
@@ -190,6 +192,7 @@ onUnmounted(() => {
           :folder="book.folder"
           :meta="settings.showSource"
           :index="i"
+          :progress="readingProgressOf(book)"
           :class="{ reveal: entranceActive('search') }"
           :style="entranceActive('search') ? { animationDelay: `${Math.min(i * 36, 500)}ms` } : undefined"
           @click="openItem(book)"
@@ -212,6 +215,7 @@ onUnmounted(() => {
           :folder="item.folder"
           :meta="settings.showSource"
           :index="i"
+          :progress="readingProgressOf(item)"
           :class="{ reveal: entranceActive('search') }"
           :style="entranceActive('search') ? { animationDelay: `${Math.min(i * 36, 500)}ms` } : undefined"
           @click="openItem(item)"

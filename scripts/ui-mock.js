@@ -232,6 +232,7 @@
             kind: e.kind,
             page: e.page ?? null,
             position: e.position ?? null,
+            total: e.total ?? null,
             updatedAt: e.ts ?? Date.now(),
           });
         }

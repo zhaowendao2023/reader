@@ -16,6 +16,7 @@ import { TAG_KINDS, kindLabel } from "../utils/tagKind";
 // 本组件保留改名/删除/右键菜单、滚动恢复与打开条目。
 import { useTagCloud } from "../utils/tagCloud";
 import { useTagResults } from "../utils/tagResults";
+import { readingProgressOf } from "../utils/progress";
 import Icon from "./Icon.vue";
 import CoverCell from "./CoverCell.vue";
 
@@ -470,6 +471,7 @@ onUnmounted(() => {
                 :src="covers[book.key]"
                 :folder="book.folder"
                 :meta="settings.showSource"
+                :progress="readingProgressOf(book)"
                 @click="longPress.onCellClick(() => openTagItem(book))"
               />
             </ul>
@@ -489,6 +491,7 @@ onUnmounted(() => {
                 :folder="item.folder"
                 :meta="settings.showSource"
                 :index="i"
+                :progress="readingProgressOf(item)"
                 @click="longPress.onCellClick(() => openTagItem(item))"
               />
             </ul>

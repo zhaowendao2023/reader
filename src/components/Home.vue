@@ -12,6 +12,7 @@ import { useItemActions } from "../utils/itemActions";
 import { useCellLongPress } from "../utils/longPress";
 import { useLazyCovers } from "../utils/lazyCovers";
 import { useHomeLibrary } from "../utils/homeLibrary";
+import { readingProgressOf } from "../utils/progress";
 import Icon from "./Icon.vue";
 import CoverCell from "./CoverCell.vue";
 
@@ -335,6 +336,7 @@ onUnmounted(() => {
           :meta="settings.showSource"
           :index="i"
           :ellipsis="false"
+          :progress="readingProgressOf(book)"
           :class="{ reveal: shouldReveal(i, 'home.comics') }"
           :style="shouldReveal(i, 'home.comics') ? { animationDelay: `${Math.min(i * 36, 500)}ms` } : undefined"
           @click="longPress.onCellClick(() => openBook(book))"

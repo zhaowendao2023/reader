@@ -315,6 +315,20 @@ body::after {
   place-items: center;
 }
 
+.book-progress {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  background: var(--accent);
+  z-index: 2;
+  pointer-events: none;
+}
+
+.book-progress--done {
+  background: var(--accent-2);
+}
+
 .book-ext {
   position: absolute;
   right: 8px;

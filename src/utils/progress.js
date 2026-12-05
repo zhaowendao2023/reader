@@ -1,4 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
+import { shallowRef } from "vue";
+import { readingRatio } from "./readingProgress";
 
 const SAVE_DEBOUNCE_MS = 500;
 
@@ -6,6 +8,11 @@ let progressMap = null;
 let progressLoad = null;
 let saveTimer = null;
 let saveChain = Promise.resolve();
+
+export const progressVersion = shallowRef(0);
+const bumpProgress = () => {
+  progressVersion.value++;
+};
 
 const loadProgress = () => {
   if (progressMap) return Promise.resolve(progressMap);
@@ -18,6 +25,7 @@ const loadProgress = () => {
             kind: r.kind || (typeof r.page === "number" ? "comic" : "video"),
             page: typeof r.page === "number" ? r.page : null,
             position: typeof r.position === "number" ? r.position : null,
+            total: typeof r.total === "number" ? r.total : null,
             ts: r.updatedAt,
           };
         }
@@ -26,6 +34,7 @@ const loadProgress = () => {
       .catch(() => ({}))
       .then((map) => {
         progressMap = map;
+        bumpProgress();
         return progressMap;
       });
   }
@@ -38,6 +47,7 @@ const writeProgress = () => {
     kind: v.kind || (typeof v.page === "number" ? "comic" : "video"),
     page: typeof v.page === "number" ? v.page : null,
     position: typeof v.position === "number" ? v.position : null,
+    total: typeof v.total === "number" ? v.total : null,
     ts: v.ts,
   }));
   saveChain = saveChain
@@ -63,13 +73,24 @@ export const getProgress = async (bookId, total) => {
   return page;
 };
 
-export const setProgress = async (bookId, page) => {
+export const setProgress = async (bookId, page, total = null) => {
   const map = await loadProgress();
-  if (!map[bookId] || map[bookId].page !== page) {
-    map[bookId] = { kind: "comic", page, position: null, ts: Date.now() };
+  const prev = map[bookId];
+  const nextTotal = typeof total === "number" && total > 0 ? total : prev?.total ?? null;
+  if (!prev || prev.page !== page || prev.total !== nextTotal) {
+    map[bookId] = { kind: "comic", page, position: null, total: nextTotal, ts: Date.now() };
+    bumpProgress();
   }
   scheduleWrite();
 };
+
+export const peekProgress = (itemId) => {
+  void progressVersion.value;
+  if (!progressMap) void loadProgress();
+  return progressMap?.[itemId] ?? null;
+};
+
+export const readingProgressOf = (item) => readingRatio(peekProgress(item?.id));
 
 // 最近记录只需要全量进度，不区分类型；一次加载后走模块缓存。
 export const getProgressMap = async () => {

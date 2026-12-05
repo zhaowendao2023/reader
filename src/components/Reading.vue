@@ -32,9 +32,9 @@ onBeforeMount(() => {
 
 provide("bookInfo", bookInfo);
 watch(
-  () => indexState.value.nowIndex,
-  (page) => {
-    if (progressReady.value) setProgress(bookId.value, page);
+  [() => indexState.value.nowIndex, () => indexState.value.total, progressReady],
+  ([page, total]) => {
+    if (progressReady.value) setProgress(bookId.value, page, total);
   }
 );
 const boxShow = (e) => {

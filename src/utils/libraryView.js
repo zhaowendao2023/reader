@@ -29,6 +29,7 @@ export const kindOfRow = (row) =>
  * @returns {object} 页面渲染、路由与右键菜单共用同一形状
  */
 export const nodeShape = (row, favName, kind, ext) => ({
+  id: row.id || "",
   name: row.name,
   key: row.pathKey,
   path: row.pathKey,

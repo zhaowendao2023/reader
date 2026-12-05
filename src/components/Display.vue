@@ -6,6 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { covers, canonKey, enqueueCover, prefetchCovers } from "../store/browserCache";
 import { isVideo } from "../utils/media";
 import { openComic, openImage, openMediaPack, openVideo } from "../utils/open";
+import { readingProgressOf } from "../utils/progress";
 import { scanAndSyncFavorite } from "../utils/mediaScan";
 import { entranceActive, markEntrancePlayed } from "../utils/entranceOnce";
 import { createScrollRestorer } from "../utils/scrollAnchor";
@@ -132,6 +133,8 @@ const openDir = async (dir) => {
     // 与 loadCount 相同：扫描结果写回索引（mtime），让下次进入走 DB 快路径
     const result = await scanAndSyncFavorite(dir, sharedRows);
     const root = result.root;
+    const idByKey = new Map((sharedRows || []).map((r) => [canonKey(r.pathKey), r.id]));
+    for (const c of result.comics) c.id = idByKey.get(canonKey(c.key)) || "";
     currentDir.value = { name: dir.name, path: dir.path };
     displayScroll.clear({ stateKey: "display:dir", anchorKey: "display:dir" });
     // 收藏根自身直接含媒体文件时（pack）：把文件展开成列表条目，与子目录、
@@ -402,6 +405,7 @@ const totalBooks = computed(() =>
           :folder="book.kind === 'comic' ? book.folder : ''"
           :meta="settings.showSource"
           :index="i"
+          :progress="readingProgressOf(book)"
           :class="{ reveal: entranceActive('display.folder') }"
           :style="entranceActive('display.folder') ? { animationDelay: `${Math.min(i * 40, 500)}ms` } : undefined"
           @click="longPress.onCellClick(() => openBook(book))"

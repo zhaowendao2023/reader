@@ -79,6 +79,8 @@ pub struct ProgressEntry {
     #[serde(default)]
     pub position: Option<f64>,
     #[serde(default)]
+    pub total: Option<i64>,
+    #[serde(default)]
     pub kind: Option<String>,
     pub ts: i64,
 }
@@ -90,6 +92,7 @@ pub struct ProgressRow {
     pub kind: String,
     pub page: Option<i64>,
     pub position: Option<f64>,
+    pub total: Option<i64>,
     pub updated_at: i64,
 }
 
@@ -363,7 +366,7 @@ pub fn search_items(
 
 pub fn get_progress_inner(conn: &Connection) -> Result<Vec<ProgressRow>, String> {
     let mut stmt = conn
-        .prepare("SELECT item_id, kind, page, position, updated_at FROM progress")
+        .prepare("SELECT item_id, kind, page, position, total, updated_at FROM progress")
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map([], |row| {
@@ -372,7 +375,8 @@ pub fn get_progress_inner(conn: &Connection) -> Result<Vec<ProgressRow>, String>
                 kind: row.get(1)?,
                 page: row.get(2)?,
                 position: row.get(3)?,
-                updated_at: row.get(4)?,
+                total: row.get(4)?,
+                updated_at: row.get(5)?,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -393,14 +397,15 @@ pub fn save_progress_map_inner(
     for e in entries {
         let kind = e.kind.as_deref().unwrap_or("comic");
         let res = conn.execute(
-            "INSERT INTO progress (item_id, kind, page, position, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO progress (item_id, kind, page, position, total, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT(item_id) DO UPDATE SET
                 kind = excluded.kind,
                 page = COALESCE(excluded.page, progress.page),
                 position = COALESCE(excluded.position, progress.position),
+                total = COALESCE(excluded.total, progress.total),
                 updated_at = excluded.updated_at",
-            params![e.item_id, kind, e.page, e.position, e.ts],
+            params![e.item_id, kind, e.page, e.position, e.total, e.ts],
         );
         match res {
             Ok(_) => saved += 1,
@@ -696,6 +701,8 @@ mod tests {
         conn.execute_batch(include_str!("../migrations/001_init.sql"))
             .unwrap();
         conn.execute_batch(include_str!("../migrations/003_tags.sql"))
+            .unwrap();
+        conn.execute_batch(include_str!("../migrations/005_progress_total.sql"))
             .unwrap();
         conn
     }
@@ -1092,6 +1099,7 @@ mod tests {
                 item_id: "b1".to_string(),
                 page: Some(7),
                 position: None,
+                total: None,
                 kind: None,
                 ts: 100,
             },
@@ -1099,6 +1107,7 @@ mod tests {
                 item_id: "ghost".to_string(),
                 page: Some(1),
                 position: None,
+                total: None,
                 kind: Some("comic".to_string()),
                 ts: 200,
             },
@@ -1131,6 +1140,7 @@ mod tests {
                 item_id: "v1".to_string(),
                 page: None,
                 position: Some(123.5),
+                total: None,
                 kind: Some("video".to_string()),
                 ts: 300,
             },
@@ -1138,6 +1148,7 @@ mod tests {
                 item_id: "ghost-video".to_string(),
                 page: None,
                 position: Some(42.0),
+                total: None,
                 kind: Some("video".to_string()),
                 ts: 400,
             },
@@ -1151,6 +1162,40 @@ mod tests {
         assert_eq!(rows[0].page, None);
         assert_eq!(rows[0].position, Some(123.5));
         assert_eq!(rows[0].updated_at, 300);
+    }
+
+    #[test]
+    fn progress_total_roundtrip_and_preserve() {
+        let conn = open_db();
+        insert_item(&conn, "b1", "comic", "x.cbz", "x.cbz", None, 0);
+
+        let entries = vec![ProgressEntry {
+            item_id: "b1".to_string(),
+            page: Some(5),
+            position: None,
+            total: Some(12),
+            kind: Some("comic".to_string()),
+            ts: 500,
+        }];
+        save_progress_map_inner(&conn, &entries).unwrap();
+        assert_eq!(get_progress_inner(&conn).unwrap()[0].total, Some(12));
+
+        let entries = vec![ProgressEntry {
+            item_id: "b1".to_string(),
+            page: Some(6),
+            position: None,
+            total: None,
+            kind: Some("comic".to_string()),
+            ts: 600,
+        }];
+        save_progress_map_inner(&conn, &entries).unwrap();
+        let rows = get_progress_inner(&conn).unwrap();
+        assert_eq!(rows[0].page, Some(6));
+        assert_eq!(
+            rows[0].total,
+            Some(12),
+            "omitted total keeps the stored one"
+        );
     }
 
     #[test]

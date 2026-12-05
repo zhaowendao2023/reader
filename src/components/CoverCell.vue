@@ -17,6 +17,7 @@ const props = defineProps({
   index: { type: Number, default: 0 },
   // 单行省略（n-ellipsis）与纯文本两态：纯文本按下方 .book-name 的 2 行截断
   ellipsis: { type: Boolean, default: true },
+  progress: { type: Number, default: null },
 });
 
 const kind = computed(() => props.item.kind || "comic");
@@ -30,6 +31,7 @@ const kind = computed(() => props.item.kind || "comic");
       :ext="item.ext"
       :folder="folder"
       :meta="meta"
+      :progress="progress"
       :data-key="item.key"
       data-kind="comic"
     />

@@ -83,6 +83,7 @@ export const useTagResults = ({ selectedTags, allTags, observeCovers }) => {
     items.value
       .filter((r) => r.kind === "comic")
       .map((r) => ({
+        id: r.id,
         name: r.name,
         key: r.pathKey,
         path: r.pathKey,

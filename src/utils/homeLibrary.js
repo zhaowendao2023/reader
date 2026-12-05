@@ -89,6 +89,7 @@ export const useHomeLibrary = ({ favoriteDirs, freezeScroll, restoreScroll, obse
     for (const r of rows) {
       if (r.kind !== "comic" || !r.folder) continue;
       comicMap.set(r.pathKey, {
+        id: r.id,
         name: r.name,
         key: r.pathKey,
         path: r.pathKey,
