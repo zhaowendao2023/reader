@@ -28,6 +28,10 @@
   --accent-2: #5a80d6;
   --accent-soft: rgba(232, 90, 67, 0.08);
   --accent-grad: linear-gradient(120deg, #e85a43 0%, #f29b6a 100%);
+  /* 评分星色：实心 = 已选分值，空心 = 可选档位。浅色面板上均须 ≥ 3:1 对比度
+     （#b57b00 约 3.4:1，#8a8f96 约 3.2:1），所以金色比装饰用的 --accent 深一档。 */
+  --star-on: #b57b00;
+  --star-off: #8a8f96;
   --shadow-1: 0 1px 2px rgba(30, 39, 52, 0.04), 0 8px 24px rgba(30, 39, 52, 0.06);
   --shadow-2: 0 2px 6px rgba(30, 39, 52, 0.06), 0 24px 60px rgba(30, 39, 52, 0.12);
   --glow: 0 0 0 1px rgba(232, 90, 67, 0.28), 0 10px 36px rgba(232, 90, 67, 0.16);
@@ -51,6 +55,9 @@
   --accent-2: #d6ff3f;
   --accent-soft: rgba(255, 77, 46, 0.13);
   --accent-grad: linear-gradient(120deg, #ff4d2e 0%, #ff9a3d 100%);
+  /* 深色底上的星色：金色本身对比度约 10:1，空心的半透明米白约 7:1。 */
+  --star-on: #f2b53c;
+  --star-off: rgba(244, 241, 233, 0.55);
   --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 28px rgba(0, 0, 0, 0.45);
   --shadow-2: 0 4px 12px rgba(0, 0, 0, 0.5), 0 32px 80px rgba(0, 0, 0, 0.6);
   --glow: 0 0 0 1px rgba(255, 77, 46, 0.4), 0 12px 48px rgba(255, 77, 46, 0.22);
@@ -327,6 +334,32 @@ body::after {
 
 .book-progress--done {
   background: var(--accent-2);
+}
+
+/* 评分角标：BookCover / MediaCover 共用。只由页面传 score，组件不依赖 store；
+   压在封面左上角，避开右下的格式角标与左下的来源角标。 */
+.cover-score {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.55);
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+}
+
+.cover-score-star {
+  color: var(--star-on);
 }
 
 .book-ext {

@@ -13,6 +13,9 @@ import { createScrollRestorer } from "../utils/scrollAnchor";
 import { closeContextMenu, openContextMenu, openGenericMenu } from "../utils/contextMenu";
 import { buildItemMenu } from "../utils/itemMenu";
 import { useItemActions } from "../utils/itemActions";
+import { useRatings } from "../store/ratings";
+import { matchesMin, starsToScore } from "../utils/rating";
+import ScoreFilter from "./ScoreFilter.vue";
 import { useCellLongPress } from "../utils/longPress";
 import { useLazyCovers } from "../utils/lazyCovers";
 import Icon from "./Icon.vue";
@@ -123,6 +126,9 @@ watch(
 );
 
 const openDir = async (dir) => {
+  // 过滤是会话态且跟随文件夹：切到另一个文件夹时回到「全部」，
+  // 否则 A 文件夹的「≥4 星」会让 B 看起来空了。
+  ui.setScoreFilter("display", 0);
   // 进入收藏夹：先把总览位置/锚点固化（供「返回收藏」时恢复），再清掉该目录残留
   // 快照，让每次进入目录从顶部开始。capture 只写记忆不停采，不影响目录内滚动记录。
   displayScroll.capture({ forceAnchor: true });
@@ -226,10 +232,11 @@ const rebuildMaps = () => {
 };
 watch([books, favoriteDirs], rebuildMaps, { immediate: true });
 
-const openPlateMenu = (dir, x, y) => {
+const openPlateMenu = (dir, x, y, trigger) => {
   openContextMenu({
     x,
     y,
+    trigger,
     items: buildItemMenu({
       item: dir,
       isAndroid: booksStore.platform === "android",
@@ -251,13 +258,14 @@ const openPlateMenu = (dir, x, y) => {
   });
 };
 
-const openBookMenu = (book, x, y) => {
+const openBookMenu = (book, x, y, trigger) => {
   // 只有目录类条目（收藏分组/图包/媒体夹）删除时按整目录递归删，
   // 单文件视频/图片按文件删
   const isDir = ["group", "pack", "video-folder", "image-folder", "media-folder"].includes(book.kind);
   openContextMenu({
     x,
     y,
+    trigger,
     items: buildItemMenu({
       item: book,
       isAndroid: booksStore.platform === "android",
@@ -278,8 +286,8 @@ const onFavContextMenu = (e) => {
   const key = cell?.dataset?.key;
   const hit = key ? (cell?.classList.contains("plate") ? plateMap.get(key) : bookMap.get(key)) : null;
   if (hit) {
-    if (currentDir.value) openBookMenu(hit, e.clientX, e.clientY);
-    else openPlateMenu(hit, e.clientX, e.clientY);
+    if (currentDir.value) openBookMenu(hit, e.clientX, e.clientY, cell);
+    else openPlateMenu(hit, e.clientX, e.clientY, cell);
   } else {
     openGenericMenu(e.clientX, e.clientY);
   }
@@ -289,9 +297,9 @@ const longPress = useCellLongPress({
   selector: ".plate, .book-cell",
   resolveHit: (cell) =>
     cell.classList.contains("plate") ? plateMap.get(cell.dataset.key) : bookMap.get(cell.dataset.key),
-  onHit: (hit, x, y) => {
-    if (currentDir.value) openBookMenu(hit, x, y);
-    else openPlateMenu(hit, x, y);
+  onHit: (hit, x, y, cell) => {
+    if (currentDir.value) openBookMenu(hit, x, y, cell);
+    else openPlateMenu(hit, x, y, cell);
   },
   onEmpty: (x, y) => openGenericMenu(x, y),
 });
@@ -364,6 +372,24 @@ const totalBooks = computed(() =>
   favoriteDirs.value.reduce((acc, d) => acc + (counts[d.path] || 0), 0)
 );
 
+/* ===== 评分下限过滤（只作用于文件夹内的书架） ===== */
+// 只筛有评分的单本书/单文件目录；目录类条目（group/pack）在扫描产物里没有稳定
+// 路径评分语义，但它们的 key 也就是目录路径，评了分一样能筛到。
+const ratings = useRatings();
+const scoreFilter = computed({
+  get: () => ui.scoreFilterOf("display"),
+  set: (stars) => ui.setScoreFilter("display", stars),
+});
+const hasScoredBooks = computed(() =>
+  books.value.some((b) => ratings.scoreOf(b.key) > 0)
+);
+const visibleBooks = computed(() => {
+  const min = starsToScore(scoreFilter.value);
+  // 当前文件夹一条评分都没有时不筛、也不显示过滤条，避免点档位必空的死胡同。
+  if (!min || !hasScoredBooks.value) return books.value;
+  return books.value.filter((b) => matchesMin(ratings.scoreOf(b.key), min));
+});
+
 </script>
 
 <template>
@@ -395,22 +421,40 @@ const totalBooks = computed(() =>
       <div v-if="loading" class="grid-loading">
         <div v-for="i in 10" :key="i" class="cover-skeleton"></div>
       </div>
-      <ul v-else-if="books.length" class="book-grid">
-        <!-- 目录类封面不重复显示所属收藏名 -->
-        <CoverCell
-          v-for="(book, i) in books"
-          :key="book.key"
-          :item="book"
-          :src="covers[book.key]"
-          :folder="book.kind === 'comic' ? book.folder : ''"
-          :meta="settings.showSource"
-          :index="i"
-          :progress="readingProgressOf(book)"
-          :class="{ reveal: entranceActive('display.folder') }"
-          :style="entranceActive('display.folder') ? { animationDelay: `${Math.min(i * 40, 500)}ms` } : undefined"
-          @click="longPress.onCellClick(() => openBook(book))"
+      <template v-else-if="books.length">
+        <ScoreFilter
+          v-if="hasScoredBooks"
+          v-model="scoreFilter"
+          :matched="visibleBooks.length"
+          :total="books.length"
         />
-      </ul>
+        <ul v-if="visibleBooks.length" class="book-grid">
+          <!-- 目录类封面不重复显示所属收藏名 -->
+          <CoverCell
+            v-for="(book, i) in visibleBooks"
+            :key="book.key"
+            :item="book"
+            :src="covers[book.key]"
+            :folder="book.kind === 'comic' ? book.folder : ''"
+            :meta="settings.showSource"
+            :index="i"
+            :progress="readingProgressOf(book)"
+            :score="ratings.scoreOf(book.key)"
+            :class="{ reveal: entranceActive('display.folder') }"
+            :style="entranceActive('display.folder') ? { animationDelay: `${Math.min(i * 40, 500)}ms` } : undefined"
+            @click="longPress.onCellClick(() => openBook(book))"
+          />
+        </ul>
+        <div v-else class="empty-state">
+          <Icon id="star" :size="34" />
+          <p class="empty-title">没有 ≥ {{ scoreFilter }} 星的条目</p>
+          <p class="empty-sub">右键或长按任意条目可打分</p>
+          <button class="empty-cta" @click="scoreFilter = 0">
+            <span>显示全部</span>
+            <Icon id="arrow-right" :size="15" />
+          </button>
+        </div>
+      </template>
       <div v-else class="empty-state">
         <Icon id="book-open" :size="36" />
         <p>这个文件夹里没有内容</p>
@@ -448,6 +492,7 @@ const totalBooks = computed(() =>
           :key="dir.path"
           class="plate"
           :class="{ reveal: entranceActive('display.overview') }"
+          tabindex="-1"
           :data-key="dir.path"
           :style="entranceActive('display.overview') ? { animationDelay: `${Math.min(i * 60, 600)}ms` } : undefined"
           @click="longPress.onCellClick(() => openDir(dir))"

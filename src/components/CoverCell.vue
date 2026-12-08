@@ -18,13 +18,16 @@ const props = defineProps({
   // 单行省略（n-ellipsis）与纯文本两态：纯文本按下方 .book-name 的 2 行截断
   ellipsis: { type: Boolean, default: true },
   progress: { type: Number, default: null },
+  // 评分档位（1..10）；0 不显示角标
+  score: { type: Number, default: 0 },
 });
 
 const kind = computed(() => props.item.kind || "comic");
 </script>
 
 <template>
-  <li class="book-cell" :data-key="item.key" :data-kind="kind">
+  <!-- tabindex=-1：只让菜单关闭时能把焦点还给这个单元格，不进 Tab 顺序 -->
+  <li class="book-cell" :data-key="item.key" :data-kind="kind" tabindex="-1">
     <BookCover
       v-if="kind === 'comic'"
       :src="src"
@@ -32,6 +35,7 @@ const kind = computed(() => props.item.kind || "comic");
       :folder="folder"
       :meta="meta"
       :progress="progress"
+      :score="score"
       :data-key="item.key"
       data-kind="comic"
     />
@@ -47,6 +51,7 @@ const kind = computed(() => props.item.kind || "comic");
       :folder="folder"
       :src="src"
       :meta="meta"
+      :score="score"
       :data-key="item.key"
       :data-kind="kind"
     />

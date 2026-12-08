@@ -19,6 +19,7 @@
 <script setup>
 import { useRoute } from "vue-router";
 import { useBooks } from "./store/loadBooks";import { useSettings } from "./store/settings";
+import { useRatings } from "./store/ratings";
 import { darkTheme } from "naive-ui";
 import { ensureCoverCache, cleanupLegacyCoverCache } from "./utils/bookData";
 import { openGenericMenu } from "./utils/contextMenu";
@@ -28,6 +29,7 @@ import TagEditor from "./components/TagEditor.vue";
 
 const booksStore = useBooks();
 const settings = useSettings();
+const ratings = useRatings();
 const theme = ref({});
 
 // 全局拦截系统右键/长按菜单：卡片上已由 Home 打开条目菜单并 stopPropagation，
@@ -66,6 +68,9 @@ watch(
 onBeforeMount(async () => {
   await settings.load();
   await booksStore.loadData();
+  // 评分是视图上要立刻能查的全量小表：与库数据一起就绪，
+  // 避免菜单/过滤在首帧读到空表而把已评分的条目显示成未评分。
+  await ratings.load();
   theme.value = await getTheme();
   await start();
 });

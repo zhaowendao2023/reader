@@ -19,10 +19,10 @@
 | `src/router/index.js` | 路由表；外壳页面的导航项由路由 `meta.nav` 生成，`LayOut` 只负责外壳与 `RouterView` |
 | `src/components/` | 视图与交互：`LayOut`（外壳/导航）、`Home`（全量聚合）、`Display`（收藏分组）、`FileBrowser`、`SearchPage`、`TagBrowse`、`Settings`、`Recent`（最近记录）、`ComicReading`/`EpubReading`/`MobiReading`、`VideoPlayer`、`MediaViewer`、`MediaPack`；`BookCover`/`MediaCover` 是封面卡，`CoverCell` 是列表页共用的封面单元格（内含封面卡 + 名称）；页面的 scoped 样式与本页同名外置（`Home.scss`、`Display.scss`、`MediaViewer.scss`、`VideoPlayer.scss`、`Recent.scss`、`TagBrowse.css`），SFC 只保留模板与逻辑 |
 | `src/js/` | 格式解析：`read.js`（打开入口）、`comic-book.js`、`epub.js`、`mobi.js`；`vendor/fflate.js` 供 MOBI 解压 |
-| `src/utils/` | 数据与性能：`itemKey.js`（路径 key 与 `items.id` 的唯一入口）、`libraryView.js`（`ItemRow` → 卡片节点/排序）、`open.js`（打开条目的路由入口）、`itemMenu.js`（右键/长按菜单）、`bookData.js`（书籍/封面对外入口）、`coverCache.js`（封面内存+磁盘缓存与批量读取）、`coverExtract.js`（按媒体类型提取封面）、`mediaScan.js`（扫描 + 索引 + `scanAndSyncFavorite`）、`progress.js`、`recent.js`（进度行 + items 行合并成最近记录）、`itemActions.js`。页面专属逻辑按「SFC 只留编排与视图」下沉：`homeLibrary.js`（扫描→落库→建视图）、`tagCloud.js`（标签云派生与选择）、`tagResults.js`（结果加载与三段分组）、`videoSession.js`（播放命令/轮询/续播）、`playbackHud.js`（播放 HUD 状态）、`videoGestures.js`（触屏手势/长按倍速/单击双击仲裁）、`videoKeys.js`（键盘快捷键）、`viewerImageSource.js`（看图原图缓存/预取/缩放档位）、`viewerPointer.js`（看图指针手势与双击） |
-| `src/store/` | Pinia：`loadBooks`（书库/收藏夹/主题）、`settings`（偏好）、`tags`、`browserCache`（目录/封面/滚动缓存） |
-| `src-tauri/src/` | `lib.rs`（命令注册）、`db.rs`（SQLite 与迁移）、`sync.rs`（索引/搜索）、`tags.rs`、`mpv.rs`（Windows 播放）、`video.rs`（Android 桥接）、`import.rs`（旧 `store.bin` 迁移）、`paths.rs` |
-| `src-tauri/migrations/` | 迁移 SQL：items/progress（v1）、tags（v3）、tag kind（v4）、progress total（v5） |
+| `src/utils/` | 数据与性能：`itemKey.js`（路径 key 与 `items.id` 的唯一入口）、`libraryView.js`（`ItemRow` → 卡片节点/排序）、`open.js`（打开条目的路由入口）、`itemMenu.js`（右键/长按菜单）、`rating.js`（星 ↔ 档位换算与过滤谓词）、`bookData.js`（书籍/封面对外入口）、`coverCache.js`（封面内存+磁盘缓存与批量读取）、`coverExtract.js`（按媒体类型提取封面）、`mediaScan.js`（扫描 + 索引 + `scanAndSyncFavorite`）、`progress.js`、`recent.js`（进度行 + items 行合并成最近记录）、`itemActions.js`。页面专属逻辑按「SFC 只留编排与视图」下沉：`homeLibrary.js`（扫描→落库→建视图）、`tagCloud.js`（标签云派生与选择）、`tagResults.js`（结果加载与三段分组）、`videoSession.js`（播放命令/轮询/续播）、`playbackHud.js`（播放 HUD 状态）、`videoGestures.js`（触屏手势/长按倍速/单击双击仲裁）、`videoKeys.js`（键盘快捷键）、`viewerImageSource.js`（看图原图缓存/预取/缩放档位）、`viewerPointer.js`（看图指针手势与双击） |
+| `src/store/` | Pinia：`loadBooks`（书库/收藏夹/主题）、`settings`（偏好）、`tags`、`ratings`（评分全量 map）、`browserCache`（目录/封面/滚动缓存） |
+| `src-tauri/src/` | `lib.rs`（命令注册）、`db.rs`（SQLite 与迁移）、`sync.rs`（索引/搜索）、`tags.rs`、`ratings.rs`（评分）、`mpv.rs`（Windows 播放）、`video.rs`（Android 桥接）、`import.rs`（旧 `store.bin` 迁移）、`paths.rs` |
+| `src-tauri/migrations/` | 迁移 SQL：items/progress（v1）、tags（v3）、tag kind（v4）、progress total（v5）、ratings（v6） |
 | `scripts/` + `ui-test.html` | 浏览器 mock 预览与 CDP 验证脚本 |
 
 ## 核心数据流
@@ -31,13 +31,14 @@
 2. **打开一本书**：路由 `/reading/:id?path=&name=&ext=`，`Reading.vue` 按后缀分派；`read.js` 用 zip.js RangeReader 按需读，CBZ 图片优先走 Rust `read_cbz_entry` 原生解压；同路径 zip loader 单例 + 引用计数 + 60s 空闲释放。
 3. **封面**：id = sha256(规范化路径)（与 DB 主键一致），缓存 `app_data/cover-cache/v5/<id>/cover.jpg` + `index.json`；前端队列（前台 8/后台 3 并发、失败 120s 冷却），批量 IPC 读取。视频封面走 mpv 抓帧（Android 走 MediaMetadataRetriever）。
 4. **进度与标签**：`progress` 按 item_id（含 `total` 总页数，供封面进度条与读完判定），500ms debounce 批量 `save_progress_map`；`tags` + `item_tags`（含 `kind` 分组）。搜索为名称 LIKE + 标签命中，系列文件折叠进目录结果。顶栏「最近」按 `ui.homeMode` 收窄范围（主界面=全部、漫画=书、影视=视频图集），页面读 `list_items` + `get_progress` 前端合并，不新增 IPC。
-5. **视频双后端**：Windows 动态加载 libmpv（播放池 3、抓帧池 2、每实例专用消息泵线程）；Android 走 ExoPlayer 的 Kotlin 插件（`video_*`）。两套命令语义对齐，前端只切前缀。命令层各自收敛样板：`video.rs` 全部命令走 `android_call!`/`mobile_call`，`mpv.rs` 走 `with_player`（`mpv_get_state` 例外：500ms 轮询只读状态缓存，不进 `spawn_blocking`）。
+5. **评分**：`ratings` 一条目一行，`score` 是半星整数（1 = 半颗，10 = 五颗），0 不落库（删行）。前端 `ratings` store 一次拉全量 `list_ratings`（返回 `pathKey` 而非 id，卡片节点上直接可查）。右键菜单第三态是原位星级面板，UI 只写 1–5 整星（档位 2/4/6/8/10，换算只在 `utils/rating.js`），存量 x.5 仍按原值显示；面板选中后不关闭，显式「清除评分」写 0。书架的封面角标与过滤条都读同一份全量分值：过滤是**下限**语义、纯前端筛，`ui.scoreFilter` 为会话态不落盘；无评分时隐藏过滤条，切收藏文件夹重置为「全部」。
+6. **视频双后端**：Windows 动态加载 libmpv（播放池 3、抓帧池 2、每实例专用消息泵线程）；Android 走 ExoPlayer 的 Kotlin 插件（`video_*`）。两套命令语义对齐，前端只切前缀。命令层各自收敛样板：`video.rs` 全部命令走 `android_call!`/`mobile_call`，`mpv.rs` 走 `with_player`（`mpv_get_state` 例外：500ms 轮询只读状态缓存，不进 `spawn_blocking`）。
 
 ## 持久化
 
 | 存储 | 内容 |
 |---|---|
-| `reader.db`（SQLite，WAL） | items / progress / tags / item_tags / schema_migrations |
+| `reader.db`（SQLite，WAL） | items / progress / tags / item_tags / ratings / schema_migrations |
 | `store.bin` | 主题与阅读排版（`theme` / `cssVars`） |
 | `settings.bin` | 应用偏好（视图、侧栏、倍速、跳转步长、最近页形态等） |
 | `cover-cache/` | 封面缩略图 + manifest |

@@ -1,5 +1,6 @@
 <script setup>
 import Icon from "./Icon.vue";
+import { scoreToStars } from "../utils/rating";
 
 defineOptions({ name: "MediaCover" });
 
@@ -13,6 +14,8 @@ const props = defineProps({
   index: { type: Number, default: 0 },
   folder: { type: String, default: "" },
   src: { type: String, default: "" },
+  // 评分档位（1..10）；由页面从 ratings store 传入，组件不依赖 store
+  score: { type: Number, default: 0 },
   // 是否显示角标（格式/类型 + 来源文件夹）；书架类视图由「显示来源」设置控制
   meta: { type: Boolean, default: true },
 });
@@ -43,6 +46,14 @@ const caption = computed(() => (isGroup.value ? "SERIES" : isVideo.value ? "MOTI
       <span class="media-caption mono">{{ caption }}</span>
       <span class="media-hash" aria-hidden="true"></span>
       <span class="media-line" aria-hidden="true"></span>
+    </span>
+    <span
+      v-if="score > 0"
+      class="cover-score mono"
+      :aria-label="`评分 ${scoreToStars(score)} 星`"
+    >
+      <Icon id="star-filled" :size="10" class="cover-score-star" />
+      <span>{{ scoreToStars(score) }}</span>
     </span>
     <span v-if="meta" class="media-ext mono">{{ label }}</span>
     <span v-if="meta && folder" class="media-folder mono">{{ folder }}</span>

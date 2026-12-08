@@ -7,6 +7,7 @@
  */
 <script setup>
 import Icon from "./Icon.vue";
+import { scoreToStars } from "../utils/rating";
 
 defineOptions({ name: "BookCover" });
 
@@ -18,6 +19,8 @@ const props = defineProps({
   meta: { type: Boolean, default: true },
   // 阅读比例 0~1；null 表示没有进度
   progress: { type: Number, default: null },
+  // 评分档位（1..10）；由页面从 ratings store 传入，组件不依赖 store
+  score: { type: Number, default: 0 },
 });
 
 const isDone = computed(() => props.progress != null && props.progress >= 1);
@@ -27,6 +30,14 @@ const isDone = computed(() => props.progress != null && props.progress >= 1);
   <div class="book-cover">
     <img v-if="src" :src="src" class="book-cover-img" alt="" loading="lazy" decoding="async" />
     <span v-else class="book-cover-ph"><Icon id="book-open" :size="34" /></span>
+    <span
+      v-if="score > 0"
+      class="cover-score mono"
+      :aria-label="`评分 ${scoreToStars(score)} 星`"
+    >
+      <Icon id="star-filled" :size="10" class="cover-score-star" />
+      <span>{{ scoreToStars(score) }}</span>
+    </span>
     <template v-if="meta">
       <span class="book-ext mono">{{ String(ext).toUpperCase() }}</span>
       <span v-if="folder" class="book-folder mono">{{ folder }}</span>

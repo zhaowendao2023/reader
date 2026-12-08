@@ -91,6 +91,12 @@ const MIGRATIONS: &[Migration] = &[
         sql: Some(include_str!("../migrations/005_progress_total.sql")),
         apply: None,
     },
+    Migration {
+        version: 6,
+        name: "ratings",
+        sql: Some(include_str!("../migrations/006_ratings.sql")),
+        apply: None,
+    },
 ];
 
 fn migrate(conn: &mut Connection, data_dir: &Path) -> Result<(), Box<dyn std::error::Error>> {

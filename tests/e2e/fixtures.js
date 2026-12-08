@@ -2,7 +2,7 @@ import { test as base, expect } from "@playwright/test";
 
 // 每个用例收尾统一检查：页面无运行时错误、mock 无未实现命令
 export const test = base.extend({
-  page: async ({ page }, use) => {
+  page: async ({ page }, use, testInfo) => {
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("console", (m) => {
@@ -15,7 +15,13 @@ export const test = base.extend({
     const unhandled = await page
       .evaluate(() => window.__UI_MOCK__?.unhandled ?? [])
       .catch(() => []);
-    expect.soft(errors, "页面运行时报错").toEqual([]);
+    // 用例显式声明「这次会打日志的错误」（例如注入失败的路径）：
+    //   test.info().annotations.push({ type: "allow-console-error", description: "..." })
+    const allowed = testInfo.annotations
+      .filter((a) => a.type === "allow-console-error")
+      .map((a) => a.description);
+    const unexpected = errors.filter((e) => !allowed.some((p) => e.includes(p)));
+    expect.soft(unexpected, "页面运行时报错").toEqual([]);
     expect.soft(unhandled, "存在未实现的 mock 命令").toEqual([]);
   },
 });

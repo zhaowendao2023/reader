@@ -9,6 +9,9 @@ import { createScrollRestorer } from "../utils/scrollAnchor";
 import { closeContextMenu, openContextMenu, openGenericMenu } from "../utils/contextMenu";
 import { buildItemMenu } from "../utils/itemMenu";
 import { useItemActions } from "../utils/itemActions";
+import { useRatings } from "../store/ratings";
+import { matchesMin, starsToScore } from "../utils/rating";
+import ScoreFilter from "./ScoreFilter.vue";
 import { useCellLongPress } from "../utils/longPress";
 import { useLazyCovers } from "../utils/lazyCovers";
 import { useHomeLibrary } from "../utils/homeLibrary";
@@ -133,6 +136,23 @@ const openBook = (book) => {
   return openComic(book);
 };
 
+/* ===== 评分下限过滤（只作用于漫画全量网格） ===== */
+const ratings = useRatings();
+// 点数即下限：点 3 星 → 留下 ≥3 星的条目（含 3.5），未评分的一律不出现。
+const scoreFilter = computed({
+  get: () => ui.scoreFilterOf("home"),
+  set: (stars) => ui.setScoreFilter("home", stars),
+});
+const hasScoredComics = computed(() =>
+  comics.value.some((c) => ratings.scoreOf(c.key) > 0)
+);
+const visibleComics = computed(() => {
+  const min = starsToScore(scoreFilter.value);
+  // 一条评分都没有时不筛、也不显示过滤条：否则点任何档位都是死胡同。
+  if (!min || !hasScoredComics.value) return comics.value;
+  return comics.value.filter((c) => matchesMin(ratings.scoreOf(c.key), min));
+});
+
 const openMediaGroup = (group) => {
   freezeHomeScroll();
   return openMediaPack({ key: canonKey(group.path), path: group.path, name: group.name });
@@ -158,7 +178,7 @@ watch([comics, media], rebuildCardMap);
 const longPress = useCellLongPress({
   selector: ".book-cell",
   resolveHit: (cell) => cardMap.get(cell.dataset.key) || null,
-  onHit: (hit, x, y) => openItemMenu(hit.item, hit.kind, x, y),
+  onHit: (hit, x, y, cell) => openItemMenu(hit.item, hit.kind, x, y, cell),
   onEmpty: (x, y) => openGenericMenu(x, y),
 });
 
@@ -168,14 +188,15 @@ const onHomeContextMenu = (e) => {
   const cell = e.target?.closest?.(".book-cell");
   const key = cell?.dataset?.key;
   const found = key ? cardMap.get(key) : null;
-  if (found) openItemMenu(found.item, found.kind, e.clientX, e.clientY);
+  if (found) openItemMenu(found.item, found.kind, e.clientX, e.clientY, cell);
   else openGenericMenu(e.clientX, e.clientY);
 };
 
-const openItemMenu = (item, kind, x, y) => {
+const openItemMenu = (item, kind, x, y, trigger) => {
   openContextMenu({
     x,
     y,
+    trigger,
     items: buildItemMenu({
       item,
       isAndroid: booksStore.platform === "android",
@@ -326,22 +347,41 @@ onUnmounted(() => {
       </div>
 
       <!-- 漫画全量网格 -->
-      <ul v-else-if="mode === 'comics' && comics.length" class="book-grid">
-        <CoverCell
-          v-for="(book, i) in comics"
-          :key="book.key"
-          :item="book"
-          :src="covers[book.key]"
-          :folder="book.folder"
-          :meta="settings.showSource"
-          :index="i"
-          :ellipsis="false"
-          :progress="readingProgressOf(book)"
-          :class="{ reveal: shouldReveal(i, 'home.comics') }"
-          :style="shouldReveal(i, 'home.comics') ? { animationDelay: `${Math.min(i * 36, 500)}ms` } : undefined"
-          @click="longPress.onCellClick(() => openBook(book))"
+      <template v-else-if="mode === 'comics' && comics.length">
+        <ScoreFilter
+          v-if="hasScoredComics"
+          v-model="scoreFilter"
+          :matched="visibleComics.length"
+          :total="comics.length"
         />
-      </ul>
+        <ul v-if="visibleComics.length" class="book-grid">
+          <CoverCell
+            v-for="(book, i) in visibleComics"
+            :key="book.key"
+            :item="book"
+            :src="covers[book.key]"
+            :folder="book.folder"
+            :meta="settings.showSource"
+            :index="i"
+            :ellipsis="false"
+            :progress="readingProgressOf(book)"
+            :score="ratings.scoreOf(book.key)"
+            :class="{ reveal: shouldReveal(i, 'home.comics') }"
+            :style="shouldReveal(i, 'home.comics') ? { animationDelay: `${Math.min(i * 36, 500)}ms` } : undefined"
+            @click="longPress.onCellClick(() => openBook(book))"
+          />
+        </ul>
+        <!-- 筛完为空是过滤的正常结果，不是库空了：给出清筛选的出口 -->
+        <div v-else class="empty-state">
+          <Icon id="star" :size="34" />
+          <p class="empty-title">没有 ≥ {{ scoreFilter }} 星的条目</p>
+          <p class="empty-sub">这些条目还没评到这一档，右键或长按任意条目可打分</p>
+          <button class="empty-cta" @click="scoreFilter = 0">
+            <span>显示全部</span>
+            <Icon id="arrow-right" :size="15" />
+          </button>
+        </div>
+      </template>
 
       <!-- 影视图集聚合：按收藏夹分组展示 -->
       <div v-else-if="mode === 'media' && mediaGroups.length" class="media-grouped">
@@ -368,6 +408,7 @@ onUnmounted(() => {
               :folder="group.name"
               :meta="settings.showSource"
               :index="i"
+              :score="ratings.scoreOf(item.key)"
               :class="{ reveal: entranceActive('home.media') }"
               :style="entranceActive('home.media') ? { animationDelay: `${Math.min((g * 8 + i) * 36, 500)}ms` } : undefined"
               @click="longPress.onCellClick(() => openMedia(item))"

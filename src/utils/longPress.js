@@ -34,7 +34,8 @@ export const useCellLongPress = ({ selector, resolveHit, onHit, onEmpty } = {}) 
       suppressNextClick = true;
       const cell = e.target?.closest?.(selector);
       const hit = cell ? resolveHit?.(cell) : null;
-      if (hit && onHit) onHit(hit, touch.clientX, touch.clientY);
+      // cell 一并回传：菜单关闭后焦点要能回到触发的单元格。
+      if (hit && onHit) onHit(hit, touch.clientX, touch.clientY, cell);
       else onEmpty?.(touch.clientX, touch.clientY);
     }, 500);
   };

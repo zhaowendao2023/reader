@@ -3,6 +3,7 @@ mod db;
 mod import;
 mod mpv;
 mod paths;
+mod ratings;
 mod sync;
 mod tags;
 mod video;
@@ -417,6 +418,8 @@ pub fn run() {
             tags::get_tag_items,
             tags::set_tag_kind,
             tags::get_tag_samples,
+            ratings::list_ratings,
+            ratings::set_rating,
             list_drives,
             read_dir_meta,
             check_all_files_access,

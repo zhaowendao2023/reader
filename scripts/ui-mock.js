@@ -100,6 +100,9 @@
   // 阅读进度：get_progress / save_progress_map 的内存替身
   const progressRows = new Map();
 
+  // 评分：list_ratings / set_rating 的内存替身，pathKey -> 1..10
+  const ratingRows = new Map();
+
   const callbacks = new Map();
   let cbSeq = 1;
 
@@ -322,6 +325,22 @@
         // 与 Rust normalize_kind 一致：只认四种，其余归空
         const kind = (args.kind || "").trim();
         if (tag) tag.kind = ["author", "series", "character", "genre"].includes(kind) ? kind : "";
+        return null;
+      }
+
+      // ===== 评分（ratings.rs 的内存替身）=====
+      // 与 Rust 一致：1..10 档位整数，0 = 清除；条目不在库中报错。
+      case "list_ratings":
+        return Array.from(ratingRows.entries())
+          .filter(([pathKey]) => itemsTable.get(pathKey)?.missing !== 1)
+          .map(([pathKey, score]) => ({ pathKey, score }));
+      case "set_rating": {
+        const key = args.pathKey;
+        const score = Number(args.score) || 0;
+        if (!itemsTable.has(key)) throw new Error("mock: 条目不在库中，无法评分");
+        if (score < 0 || score > 10) throw new Error("mock: 评分必须是 0 到 10 的半星整数");
+        if (score === 0) ratingRows.delete(key);
+        else ratingRows.set(key, score);
         return null;
       }
 
@@ -591,6 +610,6 @@
     metadata: { currentWindow: { label: "main", width: 1080, height: 720 } },
     convertFileSrc: (p) => p,
   };
-  window.__UI_MOCK__ = { ready: true, strict, unhandled };
+  window.__UI_MOCK__ = { ready: true, strict, unhandled, ratingRows };
   console.log("[mock] Tauri internals mocked");
 })();
