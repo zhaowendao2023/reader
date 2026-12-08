@@ -11,7 +11,7 @@
 -->
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onDeactivated, onMounted, ref } from "vue";
-import { MAX_STARS } from "../utils/rating";
+import { MAX_STARS, starFill, starsToScore } from "../utils/rating";
 import Icon from "./Icon.vue";
 
 const props = defineProps({
@@ -31,17 +31,21 @@ const triggerRef = ref(null);
 const panelRef = ref(null);
 const isOpen = ref(false);
 const isSheet = ref(false);
-// 悬停预览：和评分面板一样，指针滑过第 N 颗星就先亮到 N 颗，不写入。
-const hoverStars = ref(0);
+// 悬停预览：和评分面板一样，指针滑过半档就先亮到该档，不写入。
+// null = 无预览（不要用 0 来表示，「全部」本身就是 0 档）。
+const hoverStars = ref(null);
 // 桌面 popover 先渲染再按实测尺寸定位；定位完成前隐藏，避免 0,0 闪现。
 const positioned = ref(false);
 const pos = ref({ left: 0, top: 0 });
 
-// 0 = 全部；1..5 = 下限档位。面板是单选组，取消只能走「全部」。
-const options = Array.from({ length: MAX_STARS + 1 }, (_, i) => ({
-  value: i,
-  aria: i === 0 ? "全部" : `${i} 星及以上`,
-}));
+// 0 = 全部；0.5..5 = 下限档位（10 个半档）。面板是单选组，取消只能走「全部」。
+const options = [
+  { value: 0, aria: "全部" },
+  ...Array.from({ length: MAX_STARS * 2 }, (_, k) => {
+    const value = (k + 1) / 2;
+    return { value, aria: `${value} 星及以上` };
+  }),
+];
 
 const triggerLabel = computed(() => (props.modelValue > 0 ? `≥${props.modelValue}` : "评分"));
 const triggerAria = computed(() =>
@@ -52,14 +56,19 @@ const triggerAria = computed(() =>
 const countText = computed(() =>
   props.matched === null || props.total === null ? "" : `显示 ${props.matched} / ${props.total}`
 );
-// 实心星数量：悬停优先，其次已应用的下限。0 表示「全部」，整排空心。
-const litStars = computed(() => hoverStars.value || props.modelValue);
-const isLit = (stars) => stars <= litStars.value;
-const setHover = (stars) => {
+// 悬停优先，其次已应用的下限；null 表示没有预览。0 = 悬停「全部」，整排空心。
+const litStars = computed(() =>
+  hoverStars.value === null ? props.modelValue : hoverStars.value
+);
+// 两处面板共用同一套半颗填充：第 i 颗星 0 / 0.5 / 1。
+const fillOf = (i) => starFill(starsToScore(litStars.value), i);
+const setHover = (event, stars) => {
+  // 触屏没有悬停语义，直接点半区；避免 tap 的 pointerenter 把预览粘住。
+  if (event?.pointerType === "touch") return;
   hoverStars.value = stars;
 };
 const clearHover = () => {
-  hoverStars.value = 0;
+  hoverStars.value = null;
 };
 
 const readVariant = () =>
@@ -79,16 +88,13 @@ const panelStyle = computed(() => {
 
 const focusTrigger = () => triggerRef.value?.focus({ preventScroll: true });
 
-const focusOption = (index) => {
+const focusOption = (value) => {
   panelRef.value
-    ?.querySelector(`.score-option[data-stars="${index}"]`)
+    ?.querySelector(`.score-option[data-score="${value}"]`)
     ?.focus({ preventScroll: true });
 };
 
-const focusSelected = () => {
-  const index = options.findIndex((opt) => opt.value === props.modelValue);
-  focusOption(index >= 0 ? index : 0);
-};
+const focusSelected = () => focusOption(props.modelValue);
 
 /**
  * 桌面 popover：默认贴在触发器上方 8px、右缘对齐；横向钳在视口 8px，
@@ -131,7 +137,7 @@ const closePanel = ({ restore = true } = {}) => {
   if (!isOpen.value) return;
   isOpen.value = false;
   positioned.value = false;
-  hoverStars.value = 0;
+  hoverStars.value = null;
   if (restore) focusTrigger();
 };
 
@@ -140,13 +146,15 @@ const togglePanel = () => {
   else openPanel();
 };
 
-const select = (value, index) => {
+const select = (value) => {
   emit("update:modelValue", value);
-  if (index !== undefined) focusOption(index);
+  focusOption(value);
 };
 
-/** 单选组自动激活：方向键移动即选中；Home/End 跳首尾；Enter/Space 选中当前项。 */
-const onOptionKeydown = (event, index) => {
+/** 单选组自动激活：方向键按 0.5 档移动即选中（首尾循环）；Home/End 跳首尾。 */
+const onOptionKeydown = (event, value) => {
+  const index = options.findIndex((opt) => opt.value === value);
+  if (index < 0) return;
   const count = options.length;
   let next;
   if (event.key === "ArrowRight" || event.key === "ArrowDown") next = (index + 1) % count;
@@ -155,12 +163,12 @@ const onOptionKeydown = (event, index) => {
   else if (event.key === "End") next = count - 1;
   else if (event.key === "Enter" || event.key === " ") {
     event.preventDefault();
-    select(options[index].value, index);
+    select(value);
     return;
   } else return;
 
   event.preventDefault();
-  select(options[next].value, next);
+  select(options[next].value);
 };
 
 /** 弹层是模态：Tab 在面板内循环，不跑到背景页面。 */
@@ -301,32 +309,58 @@ onBeforeUnmount(() => {
           <span class="score-value mono">{{ modelValue > 0 ? `≥ ${modelValue} 星` : "全部" }}</span>
         </div>
 
-        <div class="score-options" role="radiogroup" aria-label="最低评分">
-          <!-- 与评分面板一致：直接点第 N 颗星 = 只看 ≥N 星，不再排 5 个 chip -->
-          <div class="score-stars" @pointerleave="clearHover">
-            <button
-              v-for="stars in MAX_STARS"
-              :key="stars"
-              type="button"
-              class="score-option score-star"
-              role="radio"
-              :aria-checked="modelValue === stars ? 'true' : 'false'"
-              :aria-label="`${stars} 星及以上`"
-              :title="`${stars} 星及以上`"
-              :data-stars="stars"
-              :tabindex="modelValue === stars ? 0 : -1"
-              @pointerenter="setHover(stars)"
-              @click="select(stars, stars)"
-              @keydown="onOptionKeydown($event, stars)"
-            >
+        <div
+          class="score-options"
+          role="radiogroup"
+          aria-label="最低评分"
+          @pointerleave="clearHover"
+        >
+          <!-- 与评分面板一致：点第 N 颗星左半 = ≥(N-0.5)，右半 = ≥N，共 10 档 -->
+          <div class="score-stars">
+            <div v-for="i in MAX_STARS" :key="i" class="score-star" :data-fill="fillOf(i)">
+              <!-- 两层同一坐标、同一实心剪影：轨道层在下、金填充在上；整颗只画金层，半颗互补裁剪。 -->
               <Icon
-                :id="isLit(stars) ? 'star-filled' : 'star'"
-                :size="24"
+                v-if="fillOf(i) !== 1"
+                class="score-star-glyph score-star-glyph--off"
+                id="star-filled"
+                :size="26"
                 :stroke-width="1.6"
-                class="score-star-glyph"
-                :class="{ 'is-on': isLit(stars) }"
               />
-            </button>
+              <Icon
+                v-if="fillOf(i) > 0"
+                class="score-star-glyph score-star-glyph--on"
+                :class="{ 'is-half': fillOf(i) === 0.5 }"
+                id="star-filled"
+                :size="26"
+                :stroke-width="1.6"
+              />
+              <button
+                type="button"
+                class="score-option score-star-half score-star-half--left"
+                role="radio"
+                :data-score="i - 0.5"
+                :aria-label="`${i - 0.5} 星及以上`"
+                :title="`${i - 0.5} 星及以上`"
+                :aria-checked="modelValue === i - 0.5 ? 'true' : 'false'"
+                :tabindex="modelValue === i - 0.5 ? 0 : -1"
+                @pointerenter="setHover($event, i - 0.5)"
+                @click="select(i - 0.5)"
+                @keydown="onOptionKeydown($event, i - 0.5)"
+              ></button>
+              <button
+                type="button"
+                class="score-option score-star-half score-star-half--right"
+                role="radio"
+                :data-score="i"
+                :aria-label="`${i} 星及以上`"
+                :title="`${i} 星及以上`"
+                :aria-checked="modelValue === i ? 'true' : 'false'"
+                :tabindex="modelValue === i ? 0 : -1"
+                @pointerenter="setHover($event, i)"
+                @click="select(i)"
+                @keydown="onOptionKeydown($event, i)"
+              ></button>
+            </div>
           </div>
 
           <div class="score-foot">
@@ -336,9 +370,10 @@ onBeforeUnmount(() => {
               role="radio"
               :aria-checked="modelValue === 0 ? 'true' : 'false'"
               aria-label="全部"
-              data-stars="0"
+              data-score="0"
               :tabindex="modelValue === 0 ? 0 : -1"
-              @click="select(0, 0)"
+              @pointerenter="setHover($event, 0)"
+              @click="select(0)"
               @keydown="onOptionKeydown($event, 0)"
             >
               全部
@@ -511,11 +546,11 @@ onBeforeUnmount(() => {
   gap: 2px;
 }
 
-/* 直接点星：命中区 40px（触屏 48px），星色只表示当前下限与悬停预览。 */
+/* 直接点星：星格 48×48 = 左右各 24 的命中区；星色只表示当前下限与悬停预览。 */
 .score-stars {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
 }
 
 .score-option {
@@ -526,24 +561,56 @@ onBeforeUnmount(() => {
 }
 
 .score-star {
-  width: 40px;
-  height: 40px;
-  display: grid;
-  place-items: center;
-  border-radius: 10px;
-  color: var(--star-off);
+  position: relative;
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+}
 
-  &[aria-checked="true"] {
-    color: var(--star-on);
+/* 两层图标必须落在同一个盒：坐标只在这里定义一次，避免半颗时金层与轨道层错位。 */
+.score-star-glyph {
+  position: absolute;
+  left: 11px;
+  top: 11px;
+  width: 26px;
+  height: 26px;
+  pointer-events: none;
+}
+
+/* 星色只表示分值：实心 = 当前下限/悬停档位，轨道 = 未达档位；两层都是同一实心剪影。 */
+.score-star-glyph--on {
+  color: var(--star-on);
+}
+
+.score-star-glyph--off {
+  color: var(--star-off);
+}
+
+/* 半颗：金层向中线多盖约 0.1px，消灭接缝抗锯齿的灰线；轨道层不裁剪。 */
+.score-star-glyph--on.is-half {
+  clip-path: inset(0 49.6% 0 0);
+}
+
+.score-star-half {
+  position: absolute;
+  top: 0;
+  width: 50%;
+  height: 100%;
+  padding: 0;
+  border-radius: 8px;
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
   }
 }
 
-.score-star-glyph {
-  color: inherit;
+.score-star-half--left {
+  left: 0;
 }
 
-.score-star-glyph.is-on {
-  color: var(--star-on);
+.score-star-half--right {
+  left: 50%;
 }
 
 /* 取消筛选仍要显式入口：文字按钮放底部，不再占一排 chip。 */
@@ -581,16 +648,11 @@ onBeforeUnmount(() => {
   color: var(--text-3);
 }
 
-/* 触屏目标放大：触发器 44px、星格 48px、全部按钮 44px。 */
+/* 触屏目标放大：触发器 44px、全部按钮 44px（星格两种输入都保持 48px）。 */
 @media (pointer: coarse) {
   .score-trigger {
     height: 44px;
     padding: 0 12px;
-  }
-
-  .score-star {
-    width: 48px;
-    height: 48px;
   }
 
   .score-all {
@@ -603,11 +665,6 @@ onBeforeUnmount(() => {
   .score-trigger {
     height: 44px;
     padding: 0 12px;
-  }
-
-  .score-panel[data-variant="sheet"] .score-star {
-    width: 48px;
-    height: 48px;
   }
 
   .score-panel[data-variant="sheet"] .score-all {

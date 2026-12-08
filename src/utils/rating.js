@@ -25,6 +25,17 @@ export const scoreToStars = (score) => {
   return Math.min(Math.floor(n), MAX_SCORE) / 2;
 };
 
+/**
+ * 第 i 颗星（1..5）的填充比例：0 / 0.5 / 1。
+ *
+ * 两处面板用同一公式，避免把「半颗怎么算」各写一遍；返回值直接喂给
+ * `.ctx-star[data-fill]` 与两层图标的裁剪，不做四舍五入。
+ */
+export const starFill = (score, starIndex) => {
+  const v = scoreToStars(score);
+  return Math.max(0, Math.min(1, v - (starIndex - 1)));
+};
+
 /** 菜单/角标上的文案：「3.5 星」「5 星」「未评分」。 */
 export const formatStars = (score) => {
   const stars = scoreToStars(score);

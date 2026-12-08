@@ -5,7 +5,7 @@ import {
   closeContextMenu,
   contextMenuState,
 } from "../utils/contextMenu";
-import { MAX_STARS, formatStars, scoreToStars, starsToScore } from "../utils/rating";
+import { MAX_STARS, formatStars, scoreToStars, starFill, starsToScore } from "../utils/rating";
 import Icon from "./Icon.vue";
 
 const MARGIN = 8;
@@ -33,24 +33,35 @@ const clearPreview = () => {
 /** 当前该显示的档位：悬停优先，其次已存。 */
 const shownScore = () => hoverScore.value || contextMenuState.rating?.score || 0;
 
-/** 实心星数量。存量 x.5 不在 UI 上做半颗，只按整颗填；分值文案仍按原值显示。 */
-const filledStars = computed(() => Math.floor(scoreToStars(shownScore())));
+/** 第 i 颗星的填充比例（0 / 0.5 / 1），两处面板共用同一个公式。 */
+const fillOf = (i) => starFill(shownScore(), i);
 
-const starUnder = (event) => {
-  const star = event.target?.closest?.(".ctx-star");
-  const stars = star?.parentElement;
-  if (!star || !stars) return 0;
-  return Array.prototype.indexOf.call(stars.children, star) + 1;
-};
+/** 已存档位对应的星值（0 / x.5），用于 aria-checked 与 roving tabindex；预览不参与。 */
+const ratingStars = computed(() => scoreToStars(contextMenuState.rating?.score || 0));
 
+/** 10 个半档值，键盘在它们之间移动。 */
+const ratingValues = Array.from({ length: MAX_STARS * 2 }, (_, k) => (k + 1) / 2);
+
+const PITCH = 48 + 2; // 星格宽 + 间距
+const HALF = 24; // 左半区宽度
+
+/**
+ * 悬停预览到半档：按整排坐标算，而不是依赖每颗星的命中区，
+ * 这样指针落在 2px 星距里也不会丢命中。
+ */
 const onRatingPointerMove = (event) => {
   if (!armed.value) {
     if (Math.hypot(event.clientX - pointerAnchor.x, event.clientY - pointerAnchor.y) < 4) return;
     armed.value = true;
   }
-  const stars = starUnder(event);
-  if (stars >= 1 && stars <= MAX_STARS) previewScore(starsToScore(stars));
-  else clearPreview();
+  // 触屏没有悬停语义：直接点半区，不在移动过程中改预览。
+  if (event.pointerType === "touch") return;
+  const row = event.currentTarget;
+  const left = row.getBoundingClientRect().left;
+  const index = Math.max(0, Math.min(MAX_STARS - 1, Math.floor((event.clientX - left) / PITCH)));
+  const within = event.clientX - left - index * PITCH;
+  const value = within < HALF ? index + 0.5 : index + 1;
+  previewScore(starsToScore(value));
 };
 
 const onRatingPointerDown = () => {
@@ -66,6 +77,8 @@ const pickScore = async (stars, event) => {
   if (!rating || contextMenuState.busy || (!armed.value && !fromKeyboard)) return;
   const score = starsToScore(stars);
   if (!score) return;
+  // 同一档再点不写、也不清除；清除只走显式「清除评分」。
+  if (score === (Number(rating.score) || 0)) return;
   contextMenuState.busy = true;
   try {
     await rating.onPick?.(score);
@@ -89,14 +102,43 @@ const clearRating = async () => {
   }
 };
 
-/** 面板打开后把焦点放到与当前分值对应的星；未评分放到第一颗。 */
+const focusRatingValue = (value) => {
+  menuRef.value
+    ?.querySelector(`.ctx-star-hit[data-score="${value}"]`)
+    ?.focus({ preventScroll: true });
+};
+
+/** 面板打开后焦点落在当前分值对应的半颗；未评分落 0.5。 */
 const focusRatingStar = async () => {
   await nextTick();
-  const hits = menuRef.value?.querySelectorAll(".ctx-star-hit");
-  if (!hits?.length) return;
-  const stars = Math.floor(scoreToStars(contextMenuState.rating?.score || 0));
-  const index = Math.max(0, Math.min(hits.length - 1, stars - 1));
-  hits[index]?.focus({ preventScroll: true });
+  focusRatingValue(ratingStars.value || 0.5);
+};
+
+/** 方向键只移动焦点（±0.5，不循环），Enter/Space 交给按钮原生 click 提交。 */
+const onRatingKeydown = (event) => {
+  const current = Number(event.currentTarget.dataset.score);
+  const index = ratingValues.indexOf(current);
+  if (index < 0) return;
+  let next;
+  if (event.key === "ArrowRight" || event.key === "ArrowDown") next = index + 1;
+  else if (event.key === "ArrowLeft" || event.key === "ArrowUp") next = index - 1;
+  else if (event.key === "Home") next = 0;
+  else if (event.key === "End") next = ratingValues.length - 1;
+  else return;
+  if (next < 0 || next >= ratingValues.length) return;
+  event.preventDefault();
+  focusRatingValue(ratingValues[next]);
+};
+
+/** 点星格任意位置：命中半区按钮取 data-score；跨半区点击落到容器时按坐标判半。 */
+const onRatingClick = (i, event) => {
+  const hit = event.target?.closest?.(".ctx-star-hit");
+  let stars = hit ? Number(hit.dataset.score) : NaN;
+  if (!Number.isFinite(stars)) {
+    const rect = event.currentTarget.getBoundingClientRect();
+    stars = event.clientX < rect.left + rect.width / 2 ? i - 0.5 : i;
+  }
+  if (Number.isFinite(stars)) pickScore(stars, event);
 };
 
 /** 关闭时把焦点还给触发单元格；用户点了别处就不抢焦点。 */
@@ -241,26 +283,65 @@ const onConfirm = async () => {
           <span class="ctx-rating-label">评分</span>
           <span class="ctx-rating-name">{{ contextMenuState.rating.name }}</span>
         </div>
-        <div class="ctx-stars" :class="{ 'is-armed': armed }" @pointerleave="clearPreview">
+        <div
+          class="ctx-stars"
+          :class="{ 'is-armed': armed }"
+          role="radiogroup"
+          aria-label="评分"
+          @pointermove="onRatingPointerMove"
+          @pointerleave="clearPreview"
+        >
           <!-- click 挂在星格上：触屏 pointerdown 才启用命中区，同一击的
-               click 目标会是 mousedown/mouseup 的公共祖先（星格），收在这里才不会漏。 -->
-          <div v-for="i in MAX_STARS" :key="i" class="ctx-star" @click="pickScore(i, $event)">
+               click 目标可能是 mousedown/mouseup 的公共祖先（星格），收在这里才不会漏。 -->
+          <div
+            v-for="i in MAX_STARS"
+            :key="i"
+            class="ctx-star"
+            :data-fill="fillOf(i)"
+            @click="onRatingClick(i, $event)"
+          >
+            <!-- 两层同一坐标、同一实心剪影：轨道层在下、金填充在上；整颗只画金层，半颗互补裁剪。 -->
             <Icon
-              class="ctx-star-glyph"
-              :class="i <= filledStars ? 'ctx-star-glyph--on' : 'ctx-star-glyph--off'"
-              :id="i <= filledStars ? 'star-filled' : 'star'"
+              v-if="fillOf(i) !== 1"
+              class="ctx-star-glyph ctx-star-glyph--off"
+              id="star-filled"
+              :size="26"
+              :stroke-width="1.6"
+            />
+            <Icon
+              v-if="fillOf(i) > 0"
+              class="ctx-star-glyph ctx-star-glyph--on"
+              :class="{ 'is-half': fillOf(i) === 0.5 }"
+              id="star-filled"
               :size="26"
               :stroke-width="1.6"
             />
             <button
               type="button"
-              class="ctx-star-hit"
-              :data-stars="i"
+              class="ctx-star-hit ctx-star-hit--left"
+              role="radio"
+              :data-score="i - 0.5"
+              :aria-label="`${i - 0.5} 星`"
+              :aria-checked="ratingStars === i - 0.5 ? 'true' : 'false'"
+              :tabindex="(ratingStars || 0.5) === i - 0.5 ? 0 : -1"
+              @keydown="onRatingKeydown"
+            ></button>
+            <button
+              type="button"
+              class="ctx-star-hit ctx-star-hit--right"
+              role="radio"
+              :data-score="i"
               :aria-label="`${i} 星`"
-              :title="`${i} 星`"
+              :aria-checked="ratingStars === i ? 'true' : 'false'"
+              :tabindex="(ratingStars || 0.5) === i ? 0 : -1"
+              @keydown="onRatingKeydown"
             ></button>
           </div>
         </div>
+        <!-- 触屏没有悬停：未评分时给静态提示，写入第一条后自行消失。 -->
+        <span v-if="!contextMenuState.rating.score" class="ctx-rating-tip">
+          点星星左半边可评半颗
+        </span>
         <div class="ctx-rating-foot">
           <span class="ctx-rating-value mono">
             {{ shownScore() ? formatStars(shownScore()) : "未评分" }}
@@ -436,16 +517,25 @@ const onConfirm = async () => {
   gap: 2px;
 }
 
+/* 48px 星格 = 两个 24px 半区；星形 26px 在星格正中，星心正好是 50% 分界。 */
 .ctx-star {
   position: relative;
-  width: 40px;
-  height: 40px;
-  display: grid;
-  place-items: center;
+  width: 48px;
+  height: 48px;
   flex-shrink: 0;
 }
 
-/* 星色只表示分值：实心 = 已选，空心 = 可选档位，不再叠 opacity 调暗。 */
+/* 两层图标必须落在同一个盒：坐标只在这里定义一次，避免半颗时金层与轨道层错位。 */
+.ctx-star-glyph {
+  position: absolute;
+  left: 11px;
+  top: 11px;
+  width: 26px;
+  height: 26px;
+  pointer-events: none;
+}
+
+/* 星色只表示分值：实心 = 已选，轨道 = 可选档位；两层都是同一实心剪影，不再叠描边。 */
 .ctx-star-glyph--on {
   color: var(--star-on);
 }
@@ -454,24 +544,53 @@ const onConfirm = async () => {
   color: var(--star-off);
 }
 
-/* 整颗一个命中区；面板刚换出来时先禁用，等真实位移/按下才启用。 */
+/* 半颗：金层向中线多盖约 0.1px，消灭接缝抗锯齿的灰线；轨道层不裁剪。 */
+.ctx-star-glyph--on.is-half {
+  clip-path: inset(0 49.6% 0 0);
+}
+
+/* 左右各一个 24×48 命中区；面板刚换出来时先禁用，等真实位移/按下才启用。 */
 .ctx-star-hit {
   position: absolute;
-  inset: 0;
+  top: 0;
+  width: 50%;
+  height: 100%;
   padding: 0;
   border: none;
+  border-radius: 8px;
   background: transparent;
   cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+}
+
+.ctx-star-hit--left {
+  left: 0;
+}
+
+.ctx-star-hit--right {
+  left: 50%;
 }
 
 .ctx-stars:not(.is-armed) .ctx-star-hit {
   pointer-events: none;
 }
 
+/* 触屏发现性：只在粗指针且未评分时显示；桌面有悬停预览，不需要常驻文案。 */
+.ctx-rating-tip {
+  display: none;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-3);
+}
+
 @media (pointer: coarse) {
-  .ctx-star {
-    width: 48px;
-    height: 48px;
+  .ctx-rating-tip {
+    display: block;
+    margin-top: 6px;
   }
 }
 

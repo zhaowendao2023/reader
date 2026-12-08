@@ -28,10 +28,12 @@
   --accent-2: #5a80d6;
   --accent-soft: rgba(232, 90, 67, 0.08);
   --accent-grad: linear-gradient(120deg, #e85a43 0%, #f29b6a 100%);
-  /* 评分星色：实心 = 已选分值，空心 = 可选档位。浅色面板上均须 ≥ 3:1 对比度
-     （#b57b00 约 3.4:1，#8a8f96 约 3.2:1），所以金色比装饰用的 --accent 深一档。 */
-  --star-on: #b57b00;
-  --star-off: #8a8f96;
+  /* 评分星色：实心 = 已选分值，轨道 = 可选档位。实心星对 #fcfdfe 面板 3.10:1，
+     贴着 3:1 门槛，不要再往亮调；轨道刻意低到 1.86:1，让未选星退后。 */
+  --star-on: #c88200;
+  --star-off: #b8bdc4;
+  /* 封面角标专用亮金：角标永远压在 rgba(0,0,0,.55) 深色药丸上，沿用面板星色会发暗。 */
+  --star-badge: #ffc84d;
   --shadow-1: 0 1px 2px rgba(30, 39, 52, 0.04), 0 8px 24px rgba(30, 39, 52, 0.06);
   --shadow-2: 0 2px 6px rgba(30, 39, 52, 0.06), 0 24px 60px rgba(30, 39, 52, 0.12);
   --glow: 0 0 0 1px rgba(232, 90, 67, 0.28), 0 10px 36px rgba(232, 90, 67, 0.16);
@@ -55,9 +57,10 @@
   --accent-2: #d6ff3f;
   --accent-soft: rgba(255, 77, 46, 0.13);
   --accent-grad: linear-gradient(120deg, #ff4d2e 0%, #ff9a3d 100%);
-  /* 深色底上的星色：金色本身对比度约 10:1，空心的半透明米白约 7:1。 */
-  --star-on: #f2b53c;
-  --star-off: rgba(244, 241, 233, 0.55);
+  /* 深色底上的星色：实心亮金对 #14141a 面板 11.42:1，轨道 2.30:1，同样保留层级差。 */
+  --star-on: #ffc24d;
+  --star-off: #50505a;
+  --star-badge: #ffc24d;
   --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 28px rgba(0, 0, 0, 0.45);
   --shadow-2: 0 4px 12px rgba(0, 0, 0, 0.5), 0 32px 80px rgba(0, 0, 0, 0.6);
   --glow: 0 0 0 1px rgba(255, 77, 46, 0.4), 0 12px 48px rgba(255, 77, 46, 0.22);
@@ -359,7 +362,7 @@ body::after {
 }
 
 .cover-score-star {
-  color: var(--star-on);
+  color: var(--star-badge);
 }
 
 .book-ext {
