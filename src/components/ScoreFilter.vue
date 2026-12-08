@@ -31,6 +31,8 @@ const triggerRef = ref(null);
 const panelRef = ref(null);
 const isOpen = ref(false);
 const isSheet = ref(false);
+// 悬停预览：和评分面板一样，指针滑过第 N 颗星就先亮到 N 颗，不写入。
+const hoverStars = ref(0);
 // 桌面 popover 先渲染再按实测尺寸定位；定位完成前隐藏，避免 0,0 闪现。
 const positioned = ref(false);
 const pos = ref({ left: 0, top: 0 });
@@ -50,6 +52,15 @@ const triggerAria = computed(() =>
 const countText = computed(() =>
   props.matched === null || props.total === null ? "" : `显示 ${props.matched} / ${props.total}`
 );
+// 实心星数量：悬停优先，其次已应用的下限。0 表示「全部」，整排空心。
+const litStars = computed(() => hoverStars.value || props.modelValue);
+const isLit = (stars) => stars <= litStars.value;
+const setHover = (stars) => {
+  hoverStars.value = stars;
+};
+const clearHover = () => {
+  hoverStars.value = 0;
+};
 
 const readVariant = () =>
   typeof window !== "undefined" &&
@@ -120,6 +131,7 @@ const closePanel = ({ restore = true } = {}) => {
   if (!isOpen.value) return;
   isOpen.value = false;
   positioned.value = false;
+  hoverStars.value = 0;
   if (restore) focusTrigger();
 };
 
@@ -137,10 +149,8 @@ const select = (value, index) => {
 const onOptionKeydown = (event, index) => {
   const count = options.length;
   let next;
-  if (event.key === "ArrowRight") next = (index + 1) % count;
-  else if (event.key === "ArrowLeft") next = (index - 1 + count) % count;
-  else if (event.key === "ArrowDown") next = (index + 3) % count;
-  else if (event.key === "ArrowUp") next = (index - 3 + count) % count;
+  if (event.key === "ArrowRight" || event.key === "ArrowDown") next = (index + 1) % count;
+  else if (event.key === "ArrowLeft" || event.key === "ArrowUp") next = (index - 1 + count) % count;
   else if (event.key === "Home") next = 0;
   else if (event.key === "End") next = count - 1;
   else if (event.key === "Enter" || event.key === " ") {
@@ -286,39 +296,57 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
-        <div class="score-group-title mono">评分下限</div>
-
-        <div class="score-options" role="radiogroup" aria-label="最低评分">
-          <button
-            v-for="(opt, index) in options"
-            :key="opt.value"
-            type="button"
-            class="score-option"
-            role="radio"
-            :aria-checked="modelValue === opt.value ? 'true' : 'false'"
-            :aria-label="opt.aria"
-            :title="opt.aria"
-            :data-stars="opt.value"
-            :tabindex="modelValue === opt.value ? 0 : -1"
-            @click="select(opt.value, index)"
-            @keydown="onOptionKeydown($event, index)"
-          >
-            <span v-if="opt.value === 0" class="score-option-text">全部</span>
-            <span v-else class="score-option-stars" aria-hidden="true">
-              <Icon
-                v-for="n in opt.value"
-                :key="n"
-                id="star-filled"
-                :size="10"
-                :stroke-width="0"
-                class="score-option-star"
-              />
-            </span>
-          </button>
+        <div class="score-head">
+          <span class="score-group-title mono">评分下限</span>
+          <span class="score-value mono">{{ modelValue > 0 ? `≥ ${modelValue} 星` : "全部" }}</span>
         </div>
 
-        <div v-if="countText" class="score-count mono" role="status" aria-live="polite">
-          {{ countText }}
+        <div class="score-options" role="radiogroup" aria-label="最低评分">
+          <!-- 与评分面板一致：直接点第 N 颗星 = 只看 ≥N 星，不再排 5 个 chip -->
+          <div class="score-stars" @pointerleave="clearHover">
+            <button
+              v-for="stars in MAX_STARS"
+              :key="stars"
+              type="button"
+              class="score-option score-star"
+              role="radio"
+              :aria-checked="modelValue === stars ? 'true' : 'false'"
+              :aria-label="`${stars} 星及以上`"
+              :title="`${stars} 星及以上`"
+              :data-stars="stars"
+              :tabindex="modelValue === stars ? 0 : -1"
+              @pointerenter="setHover(stars)"
+              @click="select(stars, stars)"
+              @keydown="onOptionKeydown($event, stars)"
+            >
+              <Icon
+                :id="isLit(stars) ? 'star-filled' : 'star'"
+                :size="24"
+                :stroke-width="1.6"
+                class="score-star-glyph"
+                :class="{ 'is-on': isLit(stars) }"
+              />
+            </button>
+          </div>
+
+          <div class="score-foot">
+            <button
+              type="button"
+              class="score-option score-all"
+              role="radio"
+              :aria-checked="modelValue === 0 ? 'true' : 'false'"
+              aria-label="全部"
+              data-stars="0"
+              :tabindex="modelValue === 0 ? 0 : -1"
+              @click="select(0, 0)"
+              @keydown="onOptionKeydown($event, 0)"
+            >
+              全部
+            </button>
+            <span v-if="countText" class="score-count mono" role="status" aria-live="polite">
+              {{ countText }}
+            </span>
+          </div>
         </div>
       </div>
     </div>
@@ -458,86 +486,115 @@ onBeforeUnmount(() => {
   }
 }
 
+.score-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
 .score-group-title {
-  margin-bottom: 8px;
   font-size: 11px;
   letter-spacing: 0.12em;
   color: var(--text-3);
 }
 
-.score-options {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
-}
-
-.score-option {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 1px;
-  height: 36px;
-  padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--bg-2) 62%, transparent);
-  color: var(--text-2);
-  font-family: inherit;
-  font-size: 12px;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: border-color 0.2s var(--ease-out), background 0.2s var(--ease-out),
-    color 0.2s var(--ease-out);
-
-  &:hover {
-    border-color: var(--accent);
-  }
-
-  /* 选中态不只靠星色：边框 + 底色 + 字重同时变化。 */
-  &[aria-checked="true"] {
-    border-color: var(--accent);
-    background: var(--accent-soft);
-    color: var(--text-1);
-    font-weight: 600;
-  }
-}
-
-.score-option-text {
-  padding: 0 2px;
-}
-
-.score-option-stars {
-  display: inline-flex;
-  align-items: center;
-  gap: 1px;
-}
-
-/* 星色只表示档位：选中 = 已应用分值，未选中 = 可选档位。 */
-.score-option-star {
-  color: var(--star-off);
-}
-
-.score-option[aria-checked="true"] .score-option-star {
-  color: var(--star-on);
-}
-
-.score-count {
-  margin-top: 10px;
+.score-value {
   font-size: 10.5px;
   color: var(--text-3);
 }
 
-/* 触屏目标放大：触发器与 chip 都到 44px。 */
+.score-options {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* 直接点星：命中区 40px（触屏 48px），星色只表示当前下限与悬停预览。 */
+.score-stars {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.score-option {
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.score-star {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  color: var(--star-off);
+
+  &[aria-checked="true"] {
+    color: var(--star-on);
+  }
+}
+
+.score-star-glyph {
+  color: inherit;
+}
+
+.score-star-glyph.is-on {
+  color: var(--star-on);
+}
+
+/* 取消筛选仍要显式入口：文字按钮放底部，不再占一排 chip。 */
+.score-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.score-all {
+  min-height: 32px;
+  padding: 0 2px;
+  border-radius: 6px;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+
+  &:hover {
+    color: var(--accent);
+  }
+
+  &[aria-checked="true"] {
+    color: var(--text-1);
+    font-weight: 600;
+    text-decoration: none;
+  }
+}
+
+.score-count {
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
+/* 触屏目标放大：触发器 44px、星格 48px、全部按钮 44px。 */
 @media (pointer: coarse) {
   .score-trigger {
     height: 44px;
     padding: 0 12px;
   }
 
-  .score-option {
-    height: 44px;
-    padding: 0 12px;
+  .score-star {
+    width: 48px;
+    height: 48px;
+  }
+
+  .score-all {
+    min-height: 44px;
   }
 }
 
@@ -548,9 +605,13 @@ onBeforeUnmount(() => {
     padding: 0 12px;
   }
 
-  .score-panel[data-variant="sheet"] .score-option {
-    height: 44px;
-    padding: 0 12px;
+  .score-panel[data-variant="sheet"] .score-star {
+    width: 48px;
+    height: 48px;
+  }
+
+  .score-panel[data-variant="sheet"] .score-all {
+    min-height: 44px;
   }
 }
 
