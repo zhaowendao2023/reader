@@ -192,6 +192,17 @@ test("评分筛选：触发器打开面板选档，即时过滤且计数正确",
   await expect(trigger).toHaveAttribute("aria-expanded", "true");
   await expect(page.locator(".score-option")).toHaveCount(6);
 
+  // 默认向上展开：面板完整在视口内，且不遮首行封面
+  await panel.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+  const panelBox = await panel.boundingBox();
+  expect(panelBox.x).toBeGreaterThanOrEqual(0);
+  expect(panelBox.x + panelBox.width).toBeLessThanOrEqual(1280 + 1);
+  expect(panelBox.y).toBeGreaterThanOrEqual(0);
+  const gridTop = await page
+    .locator(".home-page .book-grid")
+    .evaluate((el) => el.getBoundingClientRect().top);
+  expect(panelBox.y + panelBox.height).toBeLessThanOrEqual(gridTop + 1);
+
   await page.locator('.score-option[aria-label="4 星及以上"]').click();
   await expect(cells).toHaveCount(1);
   await expect(count).toHaveText(`显示 1 / ${total}`);
