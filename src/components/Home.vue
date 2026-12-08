@@ -146,6 +146,10 @@ const scoreFilter = computed({
 const hasScoredComics = computed(() =>
   comics.value.some((c) => ratings.scoreOf(c.key) > 0)
 );
+// 清掉最后一条评分时触发器会消失；下限若留在会话态里，下次新增评分会意外沿用旧值。
+watch(hasScoredComics, (has) => {
+  if (!has && scoreFilter.value !== 0) scoreFilter.value = 0;
+});
 const visibleComics = computed(() => {
   const min = starsToScore(scoreFilter.value);
   // 一条评分都没有时不筛、也不显示过滤条：否则点任何档位都是死胡同。
@@ -336,9 +340,18 @@ onUnmounted(() => {
           <h1 class="hero-title">{{ mode === "comics" ? "漫画" : "影视图集" }}</h1>
         </div>
         <div class="hero-meta mono" v-if="!scanning">
-          <span>{{ (mode === "comics" ? comics : media).length }} {{ mode === "comics" ? "部作品" : "个作品" }}</span>
-          <i></i>
-          <span>来自 {{ favoriteDirs.length }} 个收藏夹</span>
+          <span class="hero-meta-stats">
+            <span>{{ (mode === "comics" ? comics : media).length }} {{ mode === "comics" ? "部作品" : "个作品" }}</span>
+            <i></i>
+            <span>来自 {{ favoriteDirs.length }} 个收藏夹</span>
+          </span>
+          <!-- 评分筛选只在漫画全量视图挂；hub / media 保持原样 -->
+          <ScoreFilter
+            v-if="mode === 'comics' && hasScoredComics"
+            v-model="scoreFilter"
+            :matched="visibleComics.length"
+            :total="comics.length"
+          />
         </div>
       </section>
 
@@ -348,12 +361,6 @@ onUnmounted(() => {
 
       <!-- 漫画全量网格 -->
       <template v-else-if="mode === 'comics' && comics.length">
-        <ScoreFilter
-          v-if="hasScoredComics"
-          v-model="scoreFilter"
-          :matched="visibleComics.length"
-          :total="comics.length"
-        />
         <ul v-if="visibleComics.length" class="book-grid">
           <CoverCell
             v-for="(book, i) in visibleComics"

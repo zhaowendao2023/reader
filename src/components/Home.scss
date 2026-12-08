@@ -96,6 +96,29 @@
   }
 }
 
+/* 内页 hero 的元信息行：统计文案先截断，行尾的评分触发器固定不被挤掉。
+   只改 .shelf-hero--inner：hub / 收藏总览的 hero 是横向 space-between，布局不能动。 */
+.shelf-hero--inner .hero-meta {
+  width: 100%;
+  min-width: 0;
+  flex-wrap: nowrap;
+  gap: 14px;
+
+  .hero-meta-stats {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+    white-space: nowrap;
+
+    span {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  }
+}
+
 /* 返回按钮 */
 .back-btn {
   display: inline-flex;

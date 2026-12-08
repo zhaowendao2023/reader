@@ -383,6 +383,10 @@ const scoreFilter = computed({
 const hasScoredBooks = computed(() =>
   books.value.some((b) => ratings.scoreOf(b.key) > 0)
 );
+// 清掉当前文件夹最后一条评分时触发器消失；下限留在会话态会让下次新增评分沿用旧值。
+watch(hasScoredBooks, (has) => {
+  if (!has && scoreFilter.value !== 0) scoreFilter.value = 0;
+});
 const visibleBooks = computed(() => {
   const min = starsToScore(scoreFilter.value);
   // 当前文件夹一条评分都没有时不筛、也不显示过滤条，避免点档位必空的死胡同。
@@ -414,7 +418,13 @@ const visibleBooks = computed(() => {
           <h1 class="hero-title">{{ currentDir.name }}</h1>
         </div>
         <div class="hero-meta mono" v-if="!loading">
-          {{ books.length }} 个条目
+          <span class="hero-meta-stats">{{ books.length }} 个条目</span>
+          <ScoreFilter
+            v-if="hasScoredBooks"
+            v-model="scoreFilter"
+            :matched="visibleBooks.length"
+            :total="books.length"
+          />
         </div>
       </section>
 
@@ -422,12 +432,6 @@ const visibleBooks = computed(() => {
         <div v-for="i in 10" :key="i" class="cover-skeleton"></div>
       </div>
       <template v-else-if="books.length">
-        <ScoreFilter
-          v-if="hasScoredBooks"
-          v-model="scoreFilter"
-          :matched="visibleBooks.length"
-          :total="books.length"
-        />
         <ul v-if="visibleBooks.length" class="book-grid">
           <!-- 目录类封面不重复显示所属收藏名 -->
           <CoverCell

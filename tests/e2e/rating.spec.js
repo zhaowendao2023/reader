@@ -1,5 +1,5 @@
 import { test, expect } from "./fixtures.js";
-import { boot } from "./app.js";
+import { boot, visit } from "./app.js";
 
 // 评分走右键菜单的第三态：列表 → 星级面板。这里用真实鼠标事件走一遍，
 // 因为「面板换态时指针是否被当成输入」只有真实坐标才能复现。
@@ -37,8 +37,8 @@ test("评分：打开面板不动指针不预览，点星写入后面板保持",
   await page.locator(".hub-card--comic").click();
   await expect(page.locator(".home-page .book-cell").first()).toBeVisible();
 
-  // 有第一条评分前不出现过滤条
-  await expect(page.locator(".home-page .score-filter")).toHaveCount(0);
+  // 有第一条评分前不出现评分筛选触发器
+  await expect(page.locator(".home-page .score-trigger")).toHaveCount(0);
 
   await openRating(page);
   await expect(page.locator(".ctx-rating-value")).toHaveText("未评分");
@@ -56,11 +56,11 @@ test("评分：打开面板不动指针不预览，点星写入后面板保持",
   expect(rating).toHaveLength(1);
   expect(rating[0].score).toBe(6);
 
-  // 封面角标即时出现；过滤条随第一条评分出现
+  // 封面角标即时出现；评分筛选触发器随第一条评分出现在 hero 元信息行
   const firstCell = page.locator(".home-page .book-cell").first();
   await expect(firstCell.locator(".cover-score")).toBeVisible();
   await expect(firstCell.locator(".cover-score")).toHaveAttribute("aria-label", "评分 3 星");
-  await expect(page.locator(".home-page .score-filter")).toBeVisible();
+  await expect(page.locator(".home-page .score-trigger")).toBeVisible();
 });
 
 test("评分：一次打开内设 3 → 改 4 → 清除", async ({ page }) => {
@@ -147,14 +147,14 @@ test("评分：保存失败时面板可见错误并回滚到旧值", async ({ pa
   expect((await invokeRatings(page))[0].score).toBe(4);
 });
 
-test("过滤：有评分才出现，点几颗就只留 ≥ 该分数的条目", async ({ page }) => {
+test("评分筛选：触发器打开面板选档，即时过滤且计数正确", async ({ page }) => {
   await boot(page);
   await page.locator(".hub-card--comic").click();
   const cells = page.locator(".home-page .book-cell");
   await expect(cells.first()).toBeVisible();
   const total = await cells.count();
   expect(total).toBeGreaterThanOrEqual(3);
-  await expect(page.locator(".home-page .score-filter")).toHaveCount(0);
+  await expect(page.locator(".home-page .score-trigger")).toHaveCount(0);
 
   // 前两本分别打 5 星与 3 星，其余不评
   await openRating(page, 0);
@@ -164,22 +164,64 @@ test("过滤：有评分才出现，点几颗就只留 ≥ 该分数的条目", 
   await clickStar(page, 3);
   await closeMenu(page);
 
-  const filter = page.locator(".home-page .score-filter");
-  await expect(filter).toBeVisible();
-  await filter.locator('.sf-chip[aria-label="4 星及以上"]').click();
+  const trigger = page.locator(".home-page .score-trigger");
+  const panel = page.locator(".score-panel");
+  const count = page.locator(".score-count");
+  await expect(trigger).toBeVisible();
+
+  // 触发器在 hero 元信息行内；hero 与网格之间不再有任何元素，间距就是 hero 的 margin-bottom
+  expect(await trigger.evaluate((el) => !!el.closest(".shelf-hero"))).toBe(true);
+  const layout = await page.evaluate(() => {
+    const hero = document.querySelector(".home-page .shelf-hero");
+    const grid = document.querySelector(".home-page .book-grid");
+    const between = [];
+    for (let el = hero.nextElementSibling; el && el !== grid; el = el.nextElementSibling) {
+      between.push(el.className);
+    }
+    return {
+      between,
+      gap: Math.round(grid.getBoundingClientRect().top - hero.getBoundingClientRect().bottom),
+      margin: Math.round(parseFloat(getComputedStyle(hero).marginBottom)),
+    };
+  });
+  expect(layout.between).toEqual([]);
+  expect(layout.gap).toBe(layout.margin);
+
+  await trigger.click();
+  await expect(panel).toBeVisible();
+  await expect(trigger).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator(".score-option")).toHaveCount(6);
+
+  await page.locator('.score-option[aria-label="4 星及以上"]').click();
   await expect(cells).toHaveCount(1);
-  await expect(filter.locator(".sf-count")).toHaveText(`显示 1 / ${total}`);
+  await expect(count).toHaveText(`显示 1 / ${total}`);
+  await expect(page.locator('.score-option[aria-label="4 星及以上"]')).toHaveAttribute(
+    "aria-checked",
+    "true"
+  );
+  await expect(trigger).toHaveAttribute("aria-label", "按评分筛选，当前 4 星及以上");
+  await expect(trigger).toContainText("≥4");
+  // 选档不自动关面板，便于连续调档看计数
+  await expect(panel).toBeVisible();
 
-  // ≥ 3 星 → 两本都在（等号包含在内）
-  await filter.locator('.sf-chip[aria-label="3 星及以上"]').click();
+  await page.locator('.score-option[aria-label="3 星及以上"]').click();
   await expect(cells).toHaveCount(2);
+  await expect(count).toHaveText(`显示 2 / ${total}`);
+  await expect(trigger).toContainText("≥3");
+  await expect(panel).toBeVisible();
 
-  // 「全部」恢复
-  await filter.locator(".sf-chip--all").click();
+  // 「全部」恢复；再点当前档位不会取消，取消只走显式「全部」
+  await page.locator('.score-option[aria-label="全部"]').click();
   await expect(cells).toHaveCount(total);
+  await expect(trigger).toHaveAttribute("aria-label", "按评分筛选，当前显示全部");
+  await expect(page.locator('.score-option[aria-label="全部"]')).toHaveAttribute(
+    "aria-checked",
+    "true"
+  );
+  await expect(panel).toBeVisible();
 });
 
-test("过滤：筛空时给出清筛选的出口", async ({ page }) => {
+test("评分筛选：筛空时给出清筛选出口", async ({ page }) => {
   await boot(page);
   await page.locator(".hub-card--comic").click();
   await expect(page.locator(".home-page .book-cell").first()).toBeVisible();
@@ -188,12 +230,129 @@ test("过滤：筛空时给出清筛选的出口", async ({ page }) => {
   await clickStar(page, 3);
   await closeMenu(page);
 
-  await page
-    .locator(".home-page .score-filter")
-    .locator('.sf-chip[aria-label="5 星及以上"]')
-    .click();
+  const trigger = page.locator(".home-page .score-trigger");
+  await trigger.click();
+  await page.locator('.score-option[aria-label="5 星及以上"]').click();
+  await expect(page.locator(".score-panel")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".score-panel")).toHaveCount(0);
+
   await expect(page.locator(".home-page .empty-title")).toContainText("没有 ≥ 5 星的条目");
   await expect(page.locator(".home-page .empty-sub")).toContainText("右键或长按任意条目可打分");
   await page.locator(".home-page .empty-cta").click();
   await expect(page.locator(".home-page .book-cell").first()).toBeVisible();
+  await expect(trigger).toHaveAttribute("aria-label", "按评分筛选，当前显示全部");
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+});
+
+test("评分筛选：键盘可打开—选档—关闭并归还焦点", async ({ page }) => {
+  await boot(page);
+  await page.locator(".hub-card--comic").click();
+  const cells = page.locator(".home-page .book-cell");
+  await expect(cells.first()).toBeVisible();
+  const total = await cells.count();
+
+  // 第一本 3 星，其余不评，作为「全部」与筛后的对比
+  await openRating(page, 0);
+  await clickStar(page, 3);
+  await closeMenu(page);
+
+  const trigger = page.locator(".home-page .score-trigger");
+  const panel = page.locator(".score-panel");
+  await expect(trigger).toBeVisible();
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  await expect(panel).toBeVisible();
+  await expect(cells).toHaveCount(total);
+  // 打开后焦点落在当前选中项（默认「全部」）
+  await expect(page.locator('.score-option[aria-label="全部"]')).toBeFocused();
+
+  // 方向键移动即选中；列表与 aria-checked 同步变化
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator('.score-option[aria-label="1 星及以上"]')).toHaveAttribute(
+    "aria-checked",
+    "true"
+  );
+  await expect(page.locator('.score-option[aria-label="1 星及以上"]')).toBeFocused();
+  await expect(cells).toHaveCount(1);
+
+  // Esc 关闭并把焦点归还触发器
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+});
+
+test.describe("评分筛选：手机", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("评分筛选：390×844 为底部弹层且触控目标 ≥44px", async ({ page }) => {
+    // 窄屏没有侧栏（.nav-list），用底部 Tab 栏判断外壳就绪
+    await page.goto("/ui-test.html");
+    await page.waitForFunction(() => window.__UI_MOCK__?.ready === true);
+    await expect(page.locator(".mobile-tabbar")).toBeVisible();
+    await page.locator(".hub-card--comic").click();
+    await expect(page.locator(".home-page .book-cell").first()).toBeVisible();
+
+    await openRating(page, 0);
+    await clickStar(page, 3);
+    await closeMenu(page);
+
+    const trigger = page.locator(".home-page .score-trigger");
+    await expect(trigger).toBeVisible();
+    // 触发器与统计文案单行、不出屏、触控高度 44px
+    const triggerBox = await trigger.boundingBox();
+    expect(triggerBox.height).toBeGreaterThanOrEqual(44);
+    expect(triggerBox.x).toBeGreaterThanOrEqual(0);
+    expect(triggerBox.x + triggerBox.width).toBeLessThanOrEqual(390 + 1);
+
+    await trigger.click();
+    const panel = page.locator('.score-panel[data-variant="sheet"]');
+    await expect(panel).toBeVisible();
+    await expect(page.locator(".score-scrim")).toBeVisible();
+    // 等上滑动画结束再测位置（动画期间面板还在视口下方）
+    await panel.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+
+    // 面板完整在视口内，chip 触控目标 ≥44px
+    const panelBox = await panel.boundingBox();
+    expect(panelBox.x).toBeGreaterThanOrEqual(0);
+    expect(panelBox.x + panelBox.width).toBeLessThanOrEqual(390 + 1);
+    expect(panelBox.y).toBeGreaterThanOrEqual(0);
+    expect(panelBox.y + panelBox.height).toBeLessThanOrEqual(844 + 1);
+    const optionBox = await page.locator('.score-option[aria-label="全部"]').boundingBox();
+    expect(optionBox.height).toBeGreaterThanOrEqual(44);
+
+    // 关闭按钮可用，关闭后焦点回触发器
+    await page.locator(".score-close").click();
+    await expect(panel).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+  });
+});
+
+test("评分筛选：文件夹书架也把触发器挂在 hero 元信息行", async ({ page }) => {
+  await visit(page, "#/shelf");
+  await page.locator(".fav-page .plate").first().click();
+  await expect(page.locator(".fav-page .book-grid")).toBeVisible();
+  const cells = page.locator(".fav-page .book-cell");
+  await expect(cells.first()).toBeVisible();
+  const total = await cells.count();
+  await expect(page.locator(".fav-page .score-trigger")).toHaveCount(0);
+
+  await cells.first().click({ button: "right" });
+  await page.locator(".ctx-item").filter({ hasText: "评分" }).click();
+  await expect(page.locator(".ctx-rating")).toBeVisible();
+  await clickStar(page, 3);
+  await closeMenu(page);
+
+  const trigger = page.locator(".fav-page .score-trigger");
+  await expect(trigger).toBeVisible();
+  expect(await trigger.evaluate((el) => !!el.closest(".shelf-hero"))).toBe(true);
+
+  // 书架页的下限作用域是当前文件夹，选 ≥4 后筛空，面板计数同步
+  await trigger.click();
+  await page.locator('.score-option[aria-label="4 星及以上"]').click();
+  await expect(page.locator(".fav-page .empty-title")).toContainText("没有 ≥ 4 星的条目");
+  await expect(page.locator(".score-count")).toHaveText(`显示 0 / ${total}`);
+  await page.locator('.score-option[aria-label="全部"]').click();
+  await expect(cells).toHaveCount(total);
 });
