@@ -239,6 +239,9 @@ const openPlateMenu = (dir, x, y, trigger) => {
     trigger,
     items: buildItemMenu({
       item: dir,
+      // 收藏目录是容器，不参与标签：结果 SQL 已排除 kind='favorite'，
+      // 菜单不再提供入口，避免「打了标签却永远查不到」。
+      showTags: false,
       isAndroid: booksStore.platform === "android",
       isDir: true,
       actions: { copyPath, editTags, revealPath, requestDelete },

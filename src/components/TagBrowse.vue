@@ -15,7 +15,7 @@ import { TAG_KINDS, kindLabel } from "../utils/tagKind";
 // 左栏标签云（utils/tagCloud）与结果区（utils/tagResults）各自独立；
 // 本组件保留改名/删除/右键菜单、滚动恢复与打开条目。
 import { useTagCloud } from "../utils/tagCloud";
-import { useTagResults } from "../utils/tagResults";
+import { PAGE_SIZE, useTagResults } from "../utils/tagResults";
 import { readingProgressOf } from "../utils/progress";
 import Icon from "./Icon.vue";
 import CoverCell from "./CoverCell.vue";
@@ -42,6 +42,8 @@ const {
   isSelected,
   ensureKindHints,
   toggleKindGroup,
+  expandFirstContentGroup,
+  expandKind,
   isKindCollapsed,
   tierOf,
   chipStyle,
@@ -55,8 +57,30 @@ const results = useTagResults({
   allTags: () => tagsStore.allTags,
   observeCovers: () => observeCovers(),
 });
-const { items, loading, previewTag, loadPreview, refreshItems, resultsVisible, tagComics, tagPacks, tagFileGroups } =
-  results;
+const {
+  items,
+  total,
+  loading,
+  loadingMore,
+  loadMoreFailed,
+  previewTag,
+  loadPreview,
+  refreshItems,
+  loadMore,
+  hasMore,
+  resultsVisible,
+  tagComics,
+  tagPacks,
+  tagFileGroups,
+} = results;
+
+// 条目级标签保存后（标签页里右键条目移除/新增标签）立即重取结果区：
+// 被移除当前标签的条目当场消失，命中数随之更新，不用手动切换标签。
+// 清掉 previewTag 是为了绕过「8 秒内同标签不重复拉取」，浏览态也要真的重取。
+watch(() => tagsStore.itemsVersion, () => {
+  previewTag.value = null;
+  refreshItems();
+});
 
 /* ===== 选择：状态在标签云，重载在结果区 ===== */
 const toggleTag = async (tag) => {
@@ -68,6 +92,12 @@ const clearSelection = () => {
   selectedTags.value = [];
   refreshItems();
 };
+
+// 选中项可能来自旧快照：计数取库内实时值，0 计数时才给删除入口。
+const selectedLiveTag = computed(() => {
+  if (selectedTags.value.length !== 1) return null;
+  return tagsStore.allTags.find((t) => t.id === selectedTags.value[0].id) || null;
+});
 
 /* ===== 标签重命名 / 删除 ===== */
 const renamingId = ref(null);
@@ -111,6 +141,7 @@ const requestDeleteTag = (tag) => {
         await tagsStore.deleteTag(tag.id);
         const i = selectedTags.value.findIndex((t) => t.id === tag.id);
         if (i >= 0) selectedTags.value.splice(i, 1);
+        closeContextMenu();
         await refreshItems();
       } catch (error) {
         console.error("TAGS-DELETE-FAIL", error);
@@ -120,13 +151,53 @@ const requestDeleteTag = (tag) => {
   });
 };
 
+/* ===== 改类型后的可见反馈：目标组展开 + 芯片短暂高亮 + 滚到可视区 ===== */
+const flashId = ref(null);
+let flashTimer = null;
+const flashTag = (id) => {
+  flashId.value = id;
+  if (flashTimer) clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => {
+    flashId.value = null;
+    flashTimer = null;
+  }, 1200);
+};
+
+const revealTag = (id, kind) => {
+  // 筛选态所有组本就展开，只做高亮 + 滚动，不改用户潜在的折叠态。
+  if (!filterText.value) expandKind(kind);
+  nextTick(() => {
+    const wrap = cloudRef.value?.querySelector(`.chip-wrap[data-id="${id}"]`);
+    if (wrap?.scrollIntoView) {
+      const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+      wrap.scrollIntoView({ block: "nearest", behavior: reduced ? "auto" : "smooth" });
+    }
+    flashTag(id);
+  });
+};
+
+// 空态里的删除入口不在菜单内：先开一个空菜单承载确认面板，再走同一删除流程。
+const requestDeleteFromEmpty = (tag, e) => {
+  openContextMenu({ x: e.clientX, y: e.clientY, items: [], trigger: e.currentTarget });
+  requestDeleteTag(tag);
+};
+
 /* ===== 右键 / 长按 ===== */
-const openTagMenu = (tag, x, y) => {
-  const currentKind = kindOf(tag);
+const openTagMenu = (tag, x, y, trigger = null) => {
+  const inferred = kindOf(tag); // 入库值优先，空则启发式推测
+  // 标记只认显式写入：未固化时把推测值标为「建议」，点击后写库变「当前」。
+  const kindMark = (k) =>
+    tag.kind && tag.kind === k.value
+      ? "（当前）"
+      : !tag.kind && inferred && inferred === k.value
+        ? "（建议）"
+        : "";
   const setKind = async (kind) => {
-    if (kind === currentKind || kind === kindOf(tag)) return; // 已为此类型，无需写库
+    // 只按入库值判重：点「建议」要真的写库，点已固化的同一类型才是无操作。
+    if (tag.kind === kind) return;
     try {
       await tagsStore.setTagKind(tag.id, kind);
+      revealTag(tag.id, kind);
     } catch (error) {
       console.error("TAGS-SET-KIND-FAIL", error);
     }
@@ -134,6 +205,7 @@ const openTagMenu = (tag, x, y) => {
   openContextMenu({
     x,
     y,
+    trigger,
     items: [
       {
         id: "toggle",
@@ -146,12 +218,11 @@ const openTagMenu = (tag, x, y) => {
       },
       ...TAG_KINDS.map((k) => ({
         id: `kind-${k.value || "none"}`,
-        label: `类型 · ${k.label}${currentKind === k.value ? "（当前）" : ""}`,
+        label: `类型 · ${k.label}${kindMark(k)}`,
         icon: k.icon,
         onSelect: async () => {
           closeContextMenu();
           await setKind(k.value);
-          tagsStore.loadTags();
         },
       })),
       {
@@ -173,6 +244,13 @@ const openTagMenu = (tag, x, y) => {
       },
     ],
   });
+};
+
+// 「⋯」贴着芯片右缘打开同一份菜单；焦点关闭后回到按钮。
+const openChipMenu = (tag, e) => {
+  const btn = e.currentTarget;
+  const rect = btn.getBoundingClientRect();
+  openTagMenu(tag, rect.right + 4, rect.top, btn);
 };
 
 const itemMap = new Map();
@@ -200,15 +278,15 @@ const openItemMenu = (item, x, y) => {
 const onPageContextMenu = (e) => {
   e.preventDefault();
   e.stopPropagation();
-  const cell = e.target?.closest?.(".tag-chip, .book-cell, .file-hit");
+  const cell = e.target?.closest?.(".tag-chip, .chip-more, .book-cell, .file-hit");
   if (!cell) {
     openGenericMenu(e.clientX, e.clientY);
     return;
   }
-  if (cell.classList.contains("tag-chip")) {
+  if (cell.classList.contains("tag-chip") || cell.classList.contains("chip-more")) {
     const id = Number(cell.dataset.id);
     const hit = tagsStore.allTags.find((t) => t.id === id);
-    if (hit) openTagMenu(hit, e.clientX, e.clientY);
+    if (hit) openTagMenu(hit, e.clientX, e.clientY, cell);
     else openGenericMenu(e.clientX, e.clientY);
   } else {
     const hit = itemMap.get(cell.dataset.key);
@@ -218,16 +296,16 @@ const onPageContextMenu = (e) => {
 };
 
 const longPress = useCellLongPress({
-  selector: ".tag-chip, .book-cell, .file-hit",
+  selector: ".tag-chip, .chip-more, .book-cell, .file-hit",
   resolveHit: (cell) => {
-    if (cell.classList.contains("tag-chip")) {
+    if (cell.classList.contains("tag-chip") || cell.classList.contains("chip-more")) {
       const id = Number(cell.dataset.id);
       return tagsStore.allTags.find((t) => t.id === id) || null;
     }
     return itemMap.get(cell.dataset.key) || null;
   },
-  onHit: (hit, x, y) => {
-    if (hit.id !== undefined && hit.name !== undefined && hit.count !== undefined) openTagMenu(hit, x, y);
+  onHit: (hit, x, y, cell) => {
+    if (hit.id !== undefined && hit.name !== undefined && hit.count !== undefined) openTagMenu(hit, x, y, cell);
     else openItemMenu(hit, x, y);
   },
   onEmpty: (x, y) => openGenericMenu(x, y),
@@ -268,7 +346,9 @@ const openTagItem = (item) => {
 
 onMounted(async () => {
   await tagsStore.loadTags();
-  ensureKindHints();
+  // 先按已入库 kind 展开，推断返回后再校正一次；用户点过组头后两者都不再生效。
+  expandFirstContentGroup();
+  ensureKindHints().finally(() => expandFirstContentGroup());
   if (!selectedTags.value.length) await loadPreview();
   observeCovers();
   markEntrancePlayed("tags");
@@ -277,7 +357,8 @@ onMounted(async () => {
 onActivated(async () => {
   tagScroll.suspend();
   await tagsStore.loadTags();
-  ensureKindHints();
+  expandFirstContentGroup();
+  ensureKindHints().finally(() => expandFirstContentGroup());
   if (!selectedTags.value.length) await loadPreview();
   await tagScroll.restoreAfterRender();
   observeCovers();
@@ -293,6 +374,7 @@ onDeactivated(() => {
 
 onUnmounted(() => {
   lazyCovers.reset();
+  if (flashTimer) clearTimeout(flashTimer);
 });
 </script>
 
@@ -335,8 +417,17 @@ onUnmounted(() => {
         </button>
       </div>
       <div class="sel-actions">
-        <span class="sel-hit mono">
-          {{ loading ? "…" : selectedTags.length ? `命中 ${items.length} 条` : `${items.length} 条` }}
+        <span
+          class="sel-hit mono"
+          role="status"
+          aria-live="polite"
+          :aria-label="`已显示 ${items.length}，共 ${total} 条`"
+        >
+          <template v-if="loading">…</template>
+          <template v-else>
+            <span class="sel-hit-full"><span class="sel-hit-mid">已显示 </span><span class="sel-hit-num">{{ items.length }}</span><span class="sel-hit-mid"> / 共 </span><span class="sel-hit-num">{{ total }}</span><span class="sel-hit-mid"> 条</span></span>
+            <span class="sel-hit-narrow"><span class="sel-hit-num">{{ items.length }}</span><span class="sel-hit-mid">/</span><span class="sel-hit-num">{{ total }}</span></span>
+          </template>
         </span>
         <button v-if="selectedTags.length" type="button" class="sel-clear" @click="clearSelection">
           <Icon id="x" :size="12" />
@@ -394,41 +485,64 @@ onUnmounted(() => {
                 <span class="kind-rule"></span>
               </button>
               <div class="kind-chips" :class="{ collapsed: isKindCollapsed(g.value) }">
-                <button
+                <div
                   v-for="(tag, i) in g.tags"
                   :key="tag.id"
-                  type="button"
-                  class="tag-chip"
-                  :class="[`t-${tierOf(tag)}`, { selected: isSelected(tag), 'chip-in': entering }]"
-                  :style="chipStyle(tag, i)"
+                  class="chip-wrap"
                   :data-id="tag.id"
-                  :aria-pressed="isSelected(tag)"
-                  :title="`${kindLabel(kindOf(tag))} · ${tag.count} 条目`"
-                  @click="toggleTag(tag)"
                 >
-                  <template v-if="renamingId === tag.id">
-                    <input
-                      v-model="renameValue"
-                      class="tag-rename-input"
-                      autofocus
-                      aria-label="重命名标签"
-                      spellcheck="false"
-                      @click.stop
-                      @focus="$event.target.select()"
-                      @keydown.enter="commitRename"
-                      @keydown.esc="renamingId = null"
-                      @blur="commitRename"
-                    />
-                  </template>
-                  <template v-else>
-                    <span class="chip-hole"></span>
-                    <span class="chip-name">{{ tag.name }}</span>
-                    <span class="chip-count mono">{{ tag.count }}</span>
-                    <span v-if="isSelected(tag)" class="chip-check">
-                      <Icon id="check" :size="10" :stroke-width="3" />
-                    </span>
-                  </template>
-                </button>
+                  <button
+                    type="button"
+                    class="tag-chip"
+                    :class="[
+                      `t-${tierOf(tag)}`,
+                      {
+                        selected: isSelected(tag),
+                        'chip-in': entering,
+                        'chip-flash': flashId === tag.id,
+                      },
+                    ]"
+                    :style="chipStyle(tag, i)"
+                    :data-id="tag.id"
+                    :aria-pressed="isSelected(tag)"
+                    :title="`${kindLabel(kindOf(tag))} · ${tag.count} 条目`"
+                    @click="toggleTag(tag)"
+                  >
+                    <template v-if="renamingId === tag.id">
+                      <input
+                        v-model="renameValue"
+                        class="tag-rename-input"
+                        autofocus
+                        aria-label="重命名标签"
+                        spellcheck="false"
+                        @click.stop
+                        @focus="$event.target.select()"
+                        @keydown.enter="commitRename"
+                        @keydown.esc="renamingId = null"
+                        @blur="commitRename"
+                      />
+                    </template>
+                    <template v-else>
+                      <span class="chip-hole"></span>
+                      <span class="chip-name">{{ tag.name }}</span>
+                      <span class="chip-count mono">{{ tag.count }}</span>
+                      <span v-if="isSelected(tag)" class="chip-check">
+                        <Icon id="check" :size="10" :stroke-width="3" />
+                      </span>
+                    </template>
+                  </button>
+                  <button
+                    v-if="renamingId !== tag.id"
+                    type="button"
+                    class="chip-more"
+                    :data-id="tag.id"
+                    :aria-label="`管理标签「${tag.name}」`"
+                    :title="`管理标签「${tag.name}」`"
+                    @click.stop="openChipMenu(tag, $event)"
+                  >
+                    <Icon id="more-horizontal" :size="12" />
+                  </button>
+                </div>
               </div>
             </section>
           </div>
@@ -520,12 +634,46 @@ onUnmounted(() => {
                 </li>
               </ul>
             </template>
+
+            <div v-if="hasMore" class="load-more">
+              <button type="button" class="load-more-btn" :disabled="loadingMore" @click="loadMore">
+                {{
+                  loadingMore
+                    ? "加载中…"
+                    : loadMoreFailed
+                      ? "加载失败，点此重试"
+                      : `加载更多（还有 ${total - items.length} 条）`
+                }}
+              </button>
+            </div>
+            <div v-else-if="total > PAGE_SIZE" class="load-more-end mono">
+              已全部显示 · 共 {{ total }} 条
+            </div>
           </template>
 
           <div v-else-if="selectedTags.length" class="empty-state">
             <Icon id="tag" :size="34" />
-            <p class="empty-title">没有同时拥有这些标签的条目</p>
-            <p class="empty-sub">减少选择的标签，或在书架 / 搜索页为条目补上「编辑标签」</p>
+            <template v-if="selectedTags.length === 1">
+              <p class="empty-title">「{{ selectedTags[0].name }}」下还没有条目</p>
+              <p class="empty-sub">
+                在书架 / 搜索页给条目加上「{{ selectedTags[0].name }}」，或换个标签看看
+              </p>
+            </template>
+            <template v-else>
+              <p class="empty-title">没有同时拥有这 {{ selectedTags.length }} 个标签的条目</p>
+              <p class="empty-sub">减少选择的标签，或在书架 / 搜索页为条目补上「编辑标签」</p>
+            </template>
+            <template v-if="selectedLiveTag && selectedLiveTag.count === 0">
+              <p class="empty-zero">这个标签还没有被任何条目使用</p>
+              <button
+                type="button"
+                class="empty-delete"
+                @click="requestDeleteFromEmpty(selectedLiveTag, $event)"
+              >
+                <Icon id="trash" :size="13" />
+                删除「{{ selectedLiveTag.name }}」
+              </button>
+            </template>
           </div>
         </template>
       </main>

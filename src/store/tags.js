@@ -8,6 +8,8 @@ export const useTags = defineStore("tags", {
     allTags: [],
     editorOpen: false,
     editingItem: null, // { name, pathKey, kind }
+    // 条目级标签保存的版本号：标签结果页据此重取结果，避免展示已失效的命中。
+    itemsVersion: 0,
   }),
   actions: {
     async loadTags() {
@@ -36,6 +38,8 @@ export const useTags = defineStore("tags", {
       try {
         await invoke("set_item_tags", { pathKey: this.editingItem.pathKey, tags: names });
         await this.loadTags();
+        // 标签页结果区订阅这个版本号：移除当前标签后条目立即从结果里消失。
+        this.itemsVersion++;
         // 正在搜索时刷新结果，让 matchedTags 标记随之更新。
         const ui = useUI();
         if (ui.searchQuery.trim()) ui.runSearch();

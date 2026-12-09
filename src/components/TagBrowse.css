@@ -204,10 +204,20 @@
 }
 
 .sel-hit {
-  font-size: 10.5px;
-  letter-spacing: 0.18em;
+  font-size: 11px;
+  letter-spacing: 0.04em;
   color: var(--text-3);
   white-space: nowrap;
+}
+
+/* 数字比中文更重，便于扫读；窄屏只保留 N/M */
+.sel-hit-num {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.sel-hit-narrow {
+  display: none;
 }
 
 .sel-clear {
@@ -361,6 +371,15 @@
   }
 }
 
+/* 芯片与「⋯」的定位容器：芯片本身是按钮，不能内嵌按钮，所以用兄弟按钮覆盖右缘 */
+.chip-wrap {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  vertical-align: top;
+}
+
 .tag-chip {
   --c: var(--accent);
   display: inline-flex;
@@ -451,6 +470,68 @@
   }
 }
 
+/* 管理入口：默认不可见但仍在 Tab 顺序里，hover / focus-within 才显示 */
+.chip-more {
+  position: absolute;
+  right: 3px;
+  top: 50%;
+  z-index: 1;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--bg-0) 86%, transparent);
+  color: var(--text-2);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-50%);
+  transition: opacity 0.18s var(--ease-out), background 0.18s, color 0.18s;
+
+  &:hover {
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+}
+
+.chip-wrap:hover .chip-more,
+.chip-wrap:focus-within .chip-more {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* 露「⋯」时淡出右缘的计数 / 勾选，避免叠在一起 */
+.chip-wrap:hover .chip-count,
+.chip-wrap:hover .chip-check {
+  opacity: 0;
+}
+
+/* 改类型后短暂高亮：只改 box-shadow，不引起 reflow */
+.tag-chip.chip-flash {
+  animation: chipFlash 1.2s var(--ease-out);
+}
+
+@keyframes chipFlash {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+  30%,
+  60% {
+    box-shadow:
+      0 0 0 2px color-mix(in srgb, var(--c) 72%, transparent),
+      0 10px 24px color-mix(in srgb, var(--c) 26%, transparent);
+  }
+}
+
 /* 冲孔细节：标签像一枚实物纸签 */
 .chip-hole {
   border-radius: 50%;
@@ -479,6 +560,7 @@
   letter-spacing: 0.08em;
   color: color-mix(in srgb, var(--c) 78%, var(--text-3));
   flex-shrink: 0;
+  transition: opacity 0.18s;
 }
 
 .chip-check {
@@ -491,6 +573,7 @@
   color: var(--bg-0);
   flex-shrink: 0;
   animation: chipIn 0.3s var(--ease-spring) both;
+  transition: opacity 0.18s;
 }
 
 @keyframes chipIn {
@@ -744,6 +827,51 @@
   flex-shrink: 0;
 }
 
+/* 结果分页：已加载条目少于总数时出现 */
+.load-more {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  justify-content: center;
+  padding: 4px 0 8px;
+  margin-bottom: 24px;
+}
+
+.load-more-btn {
+  height: 40px;
+  padding: 0 20px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: 12.5px;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: color 0.2s, border-color 0.2s, background 0.2s;
+
+  &:hover:not(:disabled) {
+    color: var(--accent);
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  &:disabled {
+    cursor: default;
+    opacity: 0.6;
+  }
+}
+
+/* 到底提示：只在确实分过页（total > 一页）时出现，避免单页也占一行 */
+.load-more-end {
+  position: relative;
+  z-index: 2;
+  padding: 10px 0 18px;
+  text-align: center;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--text-3);
+}
+
 /* 骨架屏 */
 .grid-loading {
   position: relative;
@@ -890,6 +1018,32 @@
     max-width: 380px;
     line-height: 1.7;
   }
+
+  .empty-zero {
+    font-size: 12px;
+    color: var(--text-3);
+  }
+
+  /* 只在「刚好点开一个 0 计数标签」时出现，不做常驻入口 */
+  .empty-delete {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 14px;
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--accent);
+    font-size: 12.5px;
+    cursor: pointer;
+    transition: border-color 0.2s, color 0.2s, background 0.2s;
+
+    &:hover {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+  }
 }
 
 @media (max-width: 900px) {
@@ -1006,6 +1160,11 @@
     border-radius: 9px;
   }
 
+  .load-more-btn {
+    width: min(100%, 320px);
+    min-height: 44px;
+  }
+
   .tag-chip:hover,
   .file-hit:hover {
     transform: none;
@@ -1038,9 +1197,17 @@
 }
 
 @media (max-width: 420px) {
-  .sel-mode,
-  .sel-hit {
+  /* 计数不消失，只缩成 N/M；完整文案保留给读屏（aria-label 在节点上） */
+  .sel-mode {
     display: none;
+  }
+
+  .sel-hit-full {
+    display: none;
+  }
+
+  .sel-hit-narrow {
+    display: inline;
   }
 
   .cloud-filter-count {
@@ -1063,5 +1230,10 @@
   .file-hit:hover,
   .first-empty-btn:hover {
     transform: none;
+  }
+
+  /* 触屏没有 hover，「⋯」常显只会压在芯片上；沿用长按 */
+  .chip-more {
+    display: none;
   }
 }

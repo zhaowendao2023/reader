@@ -8,6 +8,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { hexToRgba, tagColor } from "./tagColor";
 import { TAG_KINDS, TAG_KIND_ORDER, inferTagKind } from "./tagKind";
 
+// 折叠态属于「本会话」而不是某一次页面挂载：标签页不是 keep-alive 子页，
+// 切走再回来会重建 composable，用户点过的组不能被默认展开策略重新打开。
+const sessionCollapsed = new Set(TAG_KIND_ORDER);
+let groupsTouched = false;
+let autoExpandedKind = null;
+
 /**
  * @param tagsStore useTags()
  * @param entering  进入时是否播入场错峰动画（一次性快照，与页面挂载时机对齐）
@@ -18,8 +24,14 @@ export const useTagCloud = ({ tagsStore, entering }) => {
   const filterText = ref(""); // 标签云即时筛选（客户端）
   // tagId -> kind（启发式推测，仅展示建议，不落库）
   const inferredKind = ref({});
-  // 标签页初次进入时收起所有分组，用户点击分组标题后再展开。
-  const collapsedKinds = ref(new Set(TAG_KIND_ORDER));
+  // 标签页初次进入时收起所有分组，首次加载后自动展开第一个有内容的组；
+  // 一旦用户点过组头，本会话不再自动改展开态（切页返回也保持）。
+  const collapsedKinds = ref(new Set(sessionCollapsed));
+  const applyCollapsed = (next) => {
+    collapsedKinds.value = next;
+    sessionCollapsed.clear();
+    for (const kind of next) sessionCollapsed.add(kind);
+  };
 
   const sortedTags = computed(() =>
     [...tagsStore.allTags].sort((a, b) => a.name.localeCompare(b.name, "zh-Hans-CN"))
@@ -67,11 +79,35 @@ export const useTagCloud = ({ tagsStore, entering }) => {
   });
 
   const toggleKindGroup = (kind) => {
+    groupsTouched = true;
+    autoExpandedKind = null;
     const next = new Set(collapsedKinds.value);
     if (next.has(kind)) next.delete(kind);
     else next.add(kind);
-    collapsedKinds.value = next;
+    applyCollapsed(next);
   };
+
+  // 首次进入只展开 TAG_KIND_ORDER 中第一个有内容的组；用户操作过就不再自动改。
+  // 会被调用两次：按已入库 kind 一次、启发式推断完成后再校正一次。
+  const expandFirstContentGroup = () => {
+    if (groupsTouched) return;
+    const first = kindGroups.value[0];
+    if (!first) return;
+    const next = new Set(collapsedKinds.value);
+    if (autoExpandedKind && autoExpandedKind !== first.value) next.add(autoExpandedKind);
+    next.delete(first.value);
+    applyCollapsed(next);
+    autoExpandedKind = first.value;
+  };
+
+  // 改类型后目标组必须可见：不受「用户已手动折叠」守卫影响。
+  const expandKind = (kind) => {
+    if (!collapsedKinds.value.has(kind)) return;
+    const next = new Set(collapsedKinds.value);
+    next.delete(kind);
+    applyCollapsed(next);
+  };
+
   // 筛选时始终展开，避免匹配被折叠组藏住
   const isKindCollapsed = (kind) => !q.value && collapsedKinds.value.has(kind);
 
@@ -105,6 +141,8 @@ export const useTagCloud = ({ tagsStore, entering }) => {
     isSelected,
     ensureKindHints,
     toggleKindGroup,
+    expandFirstContentGroup,
+    expandKind,
     isKindCollapsed,
     tierOf,
     chipStyle,

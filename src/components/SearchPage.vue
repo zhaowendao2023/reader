@@ -1,6 +1,7 @@
 <script setup>
 import { useUI } from "../store/ui";
 import { useSettings } from "../store/settings";
+import { useBooks } from "../store/loadBooks";
 import { covers, scrollMemory } from "../store/browserCache";
 import Icon from "./Icon.vue";
 import CoverCell from "./CoverCell.vue";
@@ -11,13 +12,19 @@ import { tagColor, hexToRgba } from "../utils/tagColor";
 import { entranceActive, markEntrancePlayed } from "../utils/entranceOnce";
 import { byName, kindOfRow, nodeShape } from "../utils/libraryView";
 import { readingProgressOf } from "../utils/progress";
+import { closeContextMenu, openContextMenu, openGenericMenu } from "../utils/contextMenu";
+import { buildItemMenu } from "../utils/itemMenu";
+import { useItemActions } from "../utils/itemActions";
+import { useCellLongPress } from "../utils/longPress";
 
 defineOptions({ name: "SearchPage" });
 
 const ui = useUI();
 const settings = useSettings();
+const booksStore = useBooks();
 const route = useRoute();
 const router = useRouter();
+const { copyPath, revealPath, requestDelete, editTags } = useItemActions();
 
 const tagChipStyle = (name) => {
   const c = tagColor(name);
@@ -129,6 +136,53 @@ const openItem = (item) => {
   return openSearchItem(item, { back: "search", q: String(route.query.q || "") });
 };
 
+/* ===== 右键 / 长按：与书架、收藏一致的条目菜单（含「编辑标签」） ===== */
+// 标签页空态指引用户「去搜索页右键编辑标签」，所以搜索结果必须有这个入口。
+// 后端 ItemRow 只有 pathKey；菜单动作读 path/key，这里统一补成页面节点形状。
+const itemMap = new Map();
+const rebuildItemMap = () => {
+  itemMap.clear();
+  for (const r of ui.searchItems) {
+    itemMap.set(r.pathKey, { ...r, key: r.pathKey, path: r.pathKey });
+  }
+};
+watch(() => ui.searchItems, rebuildItemMap, { immediate: true });
+
+const openItemMenu = (item, x, y, trigger) => {
+  openContextMenu({
+    x,
+    y,
+    trigger,
+    items: buildItemMenu({
+      item,
+      isAndroid: booksStore.platform === "android",
+      isDir: item.kind === "pack" || item.kind === "group",
+      actions: { copyPath, editTags, revealPath, requestDelete },
+      open: {
+        icon: item.kind === "comic" ? "book-open" : "play",
+        onOpen: () => openItem(item),
+      },
+    }),
+  });
+};
+
+const onSearchContextMenu = (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  const cell = e.target?.closest?.(".book-cell, .file-hit");
+  const key = cell?.dataset?.key;
+  const hit = key ? itemMap.get(key) : null;
+  if (hit) openItemMenu(hit, e.clientX, e.clientY, cell);
+  else openGenericMenu(e.clientX, e.clientY);
+};
+
+const longPress = useCellLongPress({
+  selector: ".book-cell, .file-hit",
+  resolveHit: (cell) => itemMap.get(cell.dataset.key) || null,
+  onHit: (hit, x, y, cell) => openItemMenu(hit, x, y, cell),
+  onEmpty: (x, y) => openGenericMenu(x, y),
+});
+
 const goBack = () => {
   if (window.history.length > 1) router.back();
   else router.push("/");
@@ -146,6 +200,7 @@ onActivated(async () => {
 });
 
 onDeactivated(() => {
+  closeContextMenu();
   // 离开前冻结当前位置；滚动事件已在持续采集，checkpoint 复用最新快照
   searchScroll.checkpoint();
   lazyCovers.reset();
@@ -161,6 +216,11 @@ onUnmounted(() => {
     class="search-page"
     ref="pageRef"
     @scroll.passive="saveSearchScroll"
+    @contextmenu="onSearchContextMenu"
+    @touchstart="longPress.onTouchStart"
+    @touchmove="longPress.onTouchMove"
+    @touchend="longPress.onTouchEnd"
+    @touchcancel="longPress.onTouchCancel"
   >
     <!-- 搜索结果：漫画/目录走封面网格，单文件按父目录聚合 -->
     <section class="shelf-hero shelf-hero--inner" :class="{ reveal: entranceActive('search') }">
@@ -195,7 +255,7 @@ onUnmounted(() => {
           :progress="readingProgressOf(book)"
           :class="{ reveal: entranceActive('search') }"
           :style="entranceActive('search') ? { animationDelay: `${Math.min(i * 36, 500)}ms` } : undefined"
-          @click="openItem(book)"
+          @click="longPress.onCellClick(() => openItem(book))"
         >
           <div v-if="book.tags?.length" class="book-tags">
             <span v-for="t in book.tags" :key="t" class="hit-tag" :style="tagChipStyle(t)">#{{ t }}</span>
@@ -218,7 +278,7 @@ onUnmounted(() => {
           :progress="readingProgressOf(item)"
           :class="{ reveal: entranceActive('search') }"
           :style="entranceActive('search') ? { animationDelay: `${Math.min(i * 36, 500)}ms` } : undefined"
-          @click="openItem(item)"
+          @click="longPress.onCellClick(() => openItem(item))"
         >
           <div v-if="item.tags?.length" class="book-tags">
             <span v-for="t in item.tags" :key="t" class="hit-tag" :style="tagChipStyle(t)">#{{ t }}</span>
@@ -236,7 +296,7 @@ onUnmounted(() => {
             :key="f.pathKey"
             class="file-hit"
             :data-key="f.pathKey"
-            @click="openItem(f)"
+            @click="longPress.onCellClick(() => openItem(f))"
           >
             <span class="file-hit-ico">
               <Icon :id="f.kind === 'video' ? 'film' : 'image'" :size="16" />

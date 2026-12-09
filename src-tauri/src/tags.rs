@@ -55,6 +55,9 @@ pub struct TagItemResults {
     /// Parent pack/group rows of matched video/image files, same shape as
     /// search results so the frontend can group single-file hits.
     pub parents: Vec<ItemRow>,
+    /// 交集命中总数（不受 limit/offset 影响），供前端显示「已显示 N / 共 M」
+    /// 并判断是否还有下一页。口径与 items 的过滤条件一致（排除收藏目录与 missing）。
+    pub total: i64,
 }
 
 /// Normalizes a tag name: trims and collapses inner whitespace. Case
@@ -89,11 +92,14 @@ fn find_or_create_tag(conn: &Connection, name: &str) -> Result<i64, String> {
 }
 
 pub fn list_tags_inner(conn: &Connection) -> Result<Vec<TagRow>, String> {
+    // 计数与 get_tag_items 的结果口径一致：收藏目录（kind='favorite'）与
+    // 已从库中消失的条目（missing=1）不算。否则芯片会显示一个点开为空的数字。
     let mut stmt = conn
         .prepare(
-            "SELECT t.id, t.name, t.kind, COUNT(it.item_id) AS item_count
+            "SELECT t.id, t.name, t.kind, COUNT(i.id) AS item_count
              FROM tags t
              LEFT JOIN item_tags it ON it.tag_id = t.id
+             LEFT JOIN items i ON i.id = it.item_id AND i.missing = 0 AND i.kind != 'favorite'
              GROUP BY t.id
              ORDER BY t.name COLLATE NOCASE",
         )
@@ -277,14 +283,18 @@ pub fn get_tag_items_inner(
     conn: &Connection,
     tag_ids: &[i64],
     limit: Option<i64>,
+    offset: Option<i64>,
 ) -> Result<TagItemResults, String> {
     if tag_ids.is_empty() {
         return Ok(TagItemResults {
             items: Vec::new(),
             parents: Vec::new(),
+            total: 0,
         });
     }
     let limit = clamp_query_limit(limit);
+    // 负数 offset 视作首页；前端只从 0 开始按 items.length 往后翻。
+    let offset = offset.unwrap_or(0).max(0);
 
     // 选中标签名：返回的条目满足全部选中标签，所以直接全部标记
     let mut tag_names: Vec<String> = Vec::new();
@@ -318,14 +328,35 @@ pub fn get_tag_items_inner(
         .iter()
         .map(|id| Box::new(*id) as Box<dyn rusqlite::types::ToSql>)
         .collect();
+    // `id` 作为同名条目的稳定次序：翻页按 OFFSET 切片时，并列的 name
+    // 若没有确定顺序，下一页可能重复或漏掉条目。
     let sql = format!(
         "SELECT {ITEM_COLUMNS} FROM items
          WHERE missing = 0 AND kind != 'favorite'
            AND id IN ({sub_sql})
-         ORDER BY name COLLATE NOCASE LIMIT ?{}",
-        tag_ids.len() + 1
+         ORDER BY name COLLATE NOCASE, id LIMIT ?{} OFFSET ?{}",
+        tag_ids.len() + 1,
+        tag_ids.len() + 2
     );
     params_vec.push(Box::new(limit));
+    params_vec.push(Box::new(offset));
+
+    let total: i64 = {
+        let count_sql = format!(
+            "SELECT COUNT(*) FROM items
+             WHERE missing = 0 AND kind != 'favorite'
+               AND id IN ({sub_sql})"
+        );
+        let mut stmt = conn.prepare(&count_sql).map_err(|e| e.to_string())?;
+        let count_params: Vec<&dyn rusqlite::types::ToSql> = tag_ids
+            .iter()
+            .map(|id| id as &dyn rusqlite::types::ToSql)
+            .collect();
+        stmt.query_row(rusqlite::params_from_iter(count_params), |row| {
+            row.get::<_, i64>(0)
+        })
+        .map_err(|e| e.to_string())?
+    };
 
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
     let rows = stmt
@@ -361,7 +392,11 @@ pub fn get_tag_items_inner(
         &tag_params,
     )?;
 
-    Ok(TagItemResults { items, parents })
+    Ok(TagItemResults {
+        items,
+        parents,
+        total,
+    })
 }
 
 #[tauri::command]
@@ -398,8 +433,11 @@ pub fn get_tag_items(
     app: AppHandle,
     tag_ids: Vec<i64>,
     limit: Option<i64>,
+    offset: Option<i64>,
 ) -> Result<TagItemResults, String> {
-    with_conn(&app, |conn| get_tag_items_inner(conn, &tag_ids, limit))
+    with_conn(&app, |conn| {
+        get_tag_items_inner(conn, &tag_ids, limit, offset)
+    })
 }
 
 #[tauri::command]
@@ -574,7 +612,7 @@ mod tests {
         let pack_tags = set_item_tags_inner(&conn, "p\\Anime 2024", &["追番".to_string()]).unwrap();
         set_item_tags_inner(&conn, "p\\Anime 2024\\EP 01.mkv", &["完结".to_string()]).unwrap();
 
-        let res = get_tag_items_inner(&conn, &[pack_tags[0].id], None).unwrap();
+        let res = get_tag_items_inner(&conn, &[pack_tags[0].id], None, None).unwrap();
         assert_eq!(res.items.len(), 1);
         assert_eq!(res.items[0].kind, "pack");
         assert_eq!(res.items[0].matched_tags, vec!["追番".to_string()]);
@@ -582,7 +620,7 @@ mod tests {
         // 单集标签：返回文件 + 父目录
         let done = list_tags_inner(&conn).unwrap();
         let done_id = done.iter().find(|t| t.name == "完结").unwrap().id;
-        let res = get_tag_items_inner(&conn, &[done_id], None).unwrap();
+        let res = get_tag_items_inner(&conn, &[done_id], None, None).unwrap();
         assert_eq!(res.items.len(), 1);
         assert_eq!(res.items[0].kind, "video");
         assert_eq!(res.parents.len(), 1);
@@ -606,12 +644,12 @@ mod tests {
         let _b_zhui = tags_b[0].id;
 
         // 单选：拥有该标签的全部条目
-        let res = get_tag_items_inner(&conn, &[zhui], None).unwrap();
+        let res = get_tag_items_inner(&conn, &[zhui], None, None).unwrap();
         let ids: Vec<&str> = res.items.iter().map(|i| i.id.as_str()).collect();
         assert_eq!(ids, vec!["c1", "c2"]);
 
         // 多选交集：必须同时拥有两个标签 → 只有 c1
-        let res = get_tag_items_inner(&conn, &[zhui, wan], None).unwrap();
+        let res = get_tag_items_inner(&conn, &[zhui, wan], None, None).unwrap();
         let ids: Vec<&str> = res.items.iter().map(|i| i.id.as_str()).collect();
         assert_eq!(ids, vec!["c1"]);
         assert_eq!(
@@ -620,8 +658,66 @@ mod tests {
         );
 
         // 空选择：直接空结果
-        let res = get_tag_items_inner(&conn, &[], None).unwrap();
+        let res = get_tag_items_inner(&conn, &[], None, None).unwrap();
         assert!(res.items.is_empty());
+    }
+
+    #[test]
+    fn favorite_items_excluded_from_counts_and_results() {
+        let conn = open_db();
+        insert_item(&conn, "f1", "favorite", "Comics", "p\\fav", None);
+        insert_item(&conn, "c1", "comic", "a.cbz", "p\\a.cbz", Some("p"));
+
+        let tag_id =
+            set_item_tags_inner(&conn, "p\\fav", &["收藏目录标签".to_string()]).unwrap()[0].id;
+        set_item_tags_inner(&conn, "p\\a.cbz", &["收藏目录标签".to_string()]).unwrap();
+
+        // 芯片计数与结果 SQL 同一口径：收藏目录不算、也不会出现在结果里。
+        let all = list_tags_inner(&conn).unwrap();
+        let row = all.iter().find(|t| t.id == tag_id).unwrap();
+        assert_eq!(row.count, 1, "收藏目录不计入芯片计数");
+
+        let res = get_tag_items_inner(&conn, &[tag_id], None, None).unwrap();
+        assert_eq!(res.total, 1);
+        assert!(res.items.iter().all(|i| i.kind != "favorite"));
+        assert_eq!(res.items[0].id, "c1");
+    }
+
+    #[test]
+    fn get_tag_items_paginates_with_total() {
+        let conn = open_db();
+        let mut tag_id = 0;
+        for i in 0..5 {
+            let id = format!("c{i}");
+            let name = format!("book {i}.cbz");
+            let path = format!("p\\book {i}.cbz");
+            insert_item(&conn, &id, "comic", &name, &path, Some("p"));
+            tag_id = set_item_tags_inner(&conn, &path, &["追番".to_string()]).unwrap()[0].id;
+        }
+
+        let first = get_tag_items_inner(&conn, &[tag_id], Some(2), Some(0)).unwrap();
+        assert_eq!(first.total, 5, "total 不受分页影响");
+        assert_eq!(first.items.len(), 2);
+
+        let second = get_tag_items_inner(&conn, &[tag_id], Some(2), Some(2)).unwrap();
+        assert_eq!(second.total, 5);
+        assert_eq!(second.items.len(), 2);
+
+        let last = get_tag_items_inner(&conn, &[tag_id], Some(2), Some(4)).unwrap();
+        assert_eq!(last.total, 5);
+        assert_eq!(last.items.len(), 1, "末页不足一页仍可取到");
+
+        // 三页并集覆盖全部 5 条且无重复：第 101 条起的条目同样可达。
+        let mut ids: Vec<String> = first.items.iter().map(|i| i.id.clone()).collect();
+        ids.extend(second.items.iter().map(|i| i.id.clone()));
+        ids.extend(last.items.iter().map(|i| i.id.clone()));
+        ids.sort();
+        assert_eq!(ids, vec!["c0", "c1", "c2", "c3", "c4"]);
+
+        // 越过末尾：空页但 total 仍如实返回。
+        let beyond = get_tag_items_inner(&conn, &[tag_id], Some(2), Some(9)).unwrap();
+        assert!(beyond.items.is_empty());
+        assert_eq!(beyond.total, 5);
     }
 
     #[test]
