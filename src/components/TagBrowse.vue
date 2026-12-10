@@ -19,6 +19,7 @@ import { PAGE_SIZE, useTagResults } from "../utils/tagResults";
 import { readingProgressOf } from "../utils/progress";
 import Icon from "./Icon.vue";
 import CoverCell from "./CoverCell.vue";
+import TagManagePanel from "./TagManagePanel.vue";
 
 defineOptions({ name: "TagBrowse" });
 
@@ -182,6 +183,35 @@ const requestDeleteFromEmpty = (tag, e) => {
   requestDeleteTag(tag);
 };
 
+/* ===== 管理标签面板：入口常显，面板内改名 / 改类型 / 删除 ===== */
+// 管理入口从芯片里拿出来：芯片只留名称 / 计数 / 勾选，不再为 hover 按钮让位。
+const manageOpen = ref(false);
+const manageTriggerRef = ref(null);
+
+const openManagePanel = () => {
+  manageOpen.value = true;
+};
+
+const closeManagePanel = () => {
+  manageOpen.value = false;
+  nextTick(() => manageTriggerRef.value?.focus({ preventScroll: true }));
+};
+
+// 面板改名后同步选中项显示名与结果区的 matchedTags；删除由 requestDeleteTag 统一处理。
+const onManageRenamed = async (id, name) => {
+  const sel = selectedTags.value.find((t) => t.id === id);
+  if (sel) sel.name = name;
+  if (selectedTags.value.length) await refreshItems();
+};
+
+const onManageKind = (id, kind) => revealTag(id, kind);
+
+const onManageDelete = (tag, event) => {
+  // 复用全局删除确认：先开一个空菜单承载确认面板，位置取点击处。
+  openContextMenu({ x: event.clientX, y: event.clientY, items: [], trigger: event.currentTarget });
+  requestDeleteTag(tag);
+};
+
 /* ===== 右键 / 长按 ===== */
 const openTagMenu = (tag, x, y, trigger = null) => {
   const inferred = kindOf(tag); // 入库值优先，空则启发式推测
@@ -246,13 +276,6 @@ const openTagMenu = (tag, x, y, trigger = null) => {
   });
 };
 
-// 「⋯」贴着芯片右缘打开同一份菜单；焦点关闭后回到按钮。
-const openChipMenu = (tag, e) => {
-  const btn = e.currentTarget;
-  const rect = btn.getBoundingClientRect();
-  openTagMenu(tag, rect.right + 4, rect.top, btn);
-};
-
 const itemMap = new Map();
 const rebuildItemMap = () => {
   itemMap.clear();
@@ -278,12 +301,12 @@ const openItemMenu = (item, x, y) => {
 const onPageContextMenu = (e) => {
   e.preventDefault();
   e.stopPropagation();
-  const cell = e.target?.closest?.(".tag-chip, .chip-more, .book-cell, .file-hit");
+  const cell = e.target?.closest?.(".tag-chip, .book-cell, .file-hit");
   if (!cell) {
     openGenericMenu(e.clientX, e.clientY);
     return;
   }
-  if (cell.classList.contains("tag-chip") || cell.classList.contains("chip-more")) {
+  if (cell.classList.contains("tag-chip")) {
     const id = Number(cell.dataset.id);
     const hit = tagsStore.allTags.find((t) => t.id === id);
     if (hit) openTagMenu(hit, e.clientX, e.clientY, cell);
@@ -296,9 +319,9 @@ const onPageContextMenu = (e) => {
 };
 
 const longPress = useCellLongPress({
-  selector: ".tag-chip, .chip-more, .book-cell, .file-hit",
+  selector: ".tag-chip, .book-cell, .file-hit",
   resolveHit: (cell) => {
-    if (cell.classList.contains("tag-chip") || cell.classList.contains("chip-more")) {
+    if (cell.classList.contains("tag-chip")) {
       const id = Number(cell.dataset.id);
       return tagsStore.allTags.find((t) => t.id === id) || null;
     }
@@ -366,6 +389,8 @@ onActivated(async () => {
 
 onDeactivated(() => {
   closeContextMenu();
+  // 面板 Teleport 到 body，页面被 keep-alive 隐藏时必须主动收起。
+  manageOpen.value = false;
   // keep-alive 隐藏时浏览器可能已经把容器的 scrollTop 钳回 0，
   // 位置与锚点已在滚动事件中保存，此处不要再读取被重置后的值覆盖它。
   tagScroll.suspend();
@@ -446,7 +471,21 @@ onUnmounted(() => {
           title="点击标签可多选组合筛选"
         >
           <div v-if="tagsStore.allTags.length" class="cloud-head">
-            <span class="cloud-title mono">标签索引</span>
+            <div class="cloud-head-row">
+              <span class="cloud-title mono">标签索引</span>
+              <span v-if="filterText" class="cloud-filter-count mono">{{ cloudTags.length }} 条</span>
+              <button
+                ref="manageTriggerRef"
+                type="button"
+                class="cloud-manage"
+                aria-haspopup="dialog"
+                aria-controls="tag-manage-panel"
+                @click="openManagePanel"
+              >
+                <Icon id="tag" :size="13" />
+                <span>管理标签</span>
+              </button>
+            </div>
             <div class="cloud-filter">
               <Icon id="filter" :size="13" class="cloud-filter-ico" />
               <input
@@ -468,7 +507,6 @@ onUnmounted(() => {
                 <Icon id="x" :size="11" />
               </button>
             </div>
-            <span v-if="filterText" class="cloud-filter-count mono">{{ cloudTags.length }} 条</span>
           </div>
 
           <div v-if="cloudTags.length" ref="cloudRef" class="cloud-grid" @scroll.passive="saveTagScroll">
@@ -530,17 +568,6 @@ onUnmounted(() => {
                         <Icon id="check" :size="10" :stroke-width="3" />
                       </span>
                     </template>
-                  </button>
-                  <button
-                    v-if="renamingId !== tag.id"
-                    type="button"
-                    class="chip-more"
-                    :data-id="tag.id"
-                    :aria-label="`管理标签「${tag.name}」`"
-                    :title="`管理标签「${tag.name}」`"
-                    @click.stop="openChipMenu(tag, $event)"
-                  >
-                    <Icon id="more-horizontal" :size="12" />
                   </button>
                 </div>
               </div>
@@ -678,6 +705,15 @@ onUnmounted(() => {
         </template>
       </main>
     </div>
+
+    <TagManagePanel
+      v-if="manageOpen"
+      :kind-of="kindOf"
+      @close="closeManagePanel"
+      @renamed="onManageRenamed"
+      @kind-set="onManageKind"
+      @delete-tag="onManageDelete"
+    />
   </div>
 </template>
 
