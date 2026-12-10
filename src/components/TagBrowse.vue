@@ -11,7 +11,7 @@ import { useCellLongPress } from "../utils/longPress";
 import { useLazyCovers } from "../utils/lazyCovers";
 import { createScrollRestorer } from "../utils/scrollAnchor";
 import { entranceActive, markEntrancePlayed } from "../utils/entranceOnce";
-import { TAG_KINDS, kindLabel } from "../utils/tagKind";
+import { kindLabel } from "../utils/tagKind";
 // 左栏标签云（utils/tagCloud）与结果区（utils/tagResults）各自独立；
 // 本组件保留改名/删除/右键菜单、滚动恢复与打开条目。
 import { useTagCloud } from "../utils/tagCloud";
@@ -213,25 +213,9 @@ const onManageDelete = (tag, event) => {
 };
 
 /* ===== 右键 / 长按 ===== */
+// 芯片菜单只留选择 / 重命名 / 删除：改类型统一在「管理标签」面板里做，
+// 菜单不再重复铺开五种类型（那会把菜单撑到十几项）。
 const openTagMenu = (tag, x, y, trigger = null) => {
-  const inferred = kindOf(tag); // 入库值优先，空则启发式推测
-  // 标记只认显式写入：未固化时把推测值标为「建议」，点击后写库变「当前」。
-  const kindMark = (k) =>
-    tag.kind && tag.kind === k.value
-      ? "（当前）"
-      : !tag.kind && inferred && inferred === k.value
-        ? "（建议）"
-        : "";
-  const setKind = async (kind) => {
-    // 只按入库值判重：点「建议」要真的写库，点已固化的同一类型才是无操作。
-    if (tag.kind === kind) return;
-    try {
-      await tagsStore.setTagKind(tag.id, kind);
-      revealTag(tag.id, kind);
-    } catch (error) {
-      console.error("TAGS-SET-KIND-FAIL", error);
-    }
-  };
   openContextMenu({
     x,
     y,
@@ -246,15 +230,6 @@ const openTagMenu = (tag, x, y, trigger = null) => {
           toggleTag(tag);
         },
       },
-      ...TAG_KINDS.map((k) => ({
-        id: `kind-${k.value || "none"}`,
-        label: `类型 · ${k.label}${kindMark(k)}`,
-        icon: k.icon,
-        onSelect: async () => {
-          closeContextMenu();
-          await setKind(k.value);
-        },
-      })),
       {
         id: "rename",
         label: "重命名",
