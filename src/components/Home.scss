@@ -6,7 +6,7 @@
   &::-webkit-scrollbar {
     display: none;
   }
-  padding: 108px clamp(22px, 4vw, 56px) 60px;
+  padding: 32px clamp(22px, 4vw, 56px) 60px;
   background:
     radial-gradient(60% 45% at 85% -5%, var(--accent-soft), transparent 60%),
     radial-gradient(45% 40% at -10% 30%, color-mix(in srgb, var(--accent-2) 8%, transparent), transparent 60%),
@@ -563,7 +563,7 @@
    会撑到 ~800px 高被迫滚动；这里把色带挪到左侧、收紧留白，整页 ~540px。 */
 @media (min-width: 900px) and (max-height: 840px) {
   .home-page {
-    padding-top: 96px;
+    padding-top: 32px;
     padding-bottom: 40px;
   }
 
@@ -692,7 +692,7 @@
   /* 手机窄屏：保持紧凑横向入口，避免两张入口退化成占据半屏的大卡。 */
   @media (max-width: 560px) {
     .home-page {
-      padding: 84px 14px 104px;
+      padding: 20px 14px 104px;
     }
 
     .shelf-hero {

@@ -7,7 +7,7 @@
   &::-webkit-scrollbar {
     display: none;
   }
-  padding: 84px clamp(18px, 2.4vw, 34px) 60px;
+  padding: 24px clamp(18px, 2.4vw, 34px) 60px;
   background:
     radial-gradient(60% 45% at 85% -5%, var(--accent-soft), transparent 60%),
     radial-gradient(45% 40% at -10% 30%, color-mix(in srgb, var(--accent-2) 8%, transparent), transparent 60%),
@@ -1053,7 +1053,7 @@
 
 @media (max-width: 900px) {
   .tag-page {
-    padding: 84px clamp(18px, 3.5vw, 34px) 92px;
+    padding: 24px clamp(18px, 3.5vw, 34px) 92px;
   }
 
   .tag-workspace {
@@ -1091,7 +1091,7 @@
 
 @media (max-width: 640px) {
   .tag-page {
-    padding: 72px 14px 104px;
+    padding: 16px 14px 104px;
   }
 
   /* 浏览态的状态条在窄屏只是「精选 · X」，占屏又无操作价值，隐藏；

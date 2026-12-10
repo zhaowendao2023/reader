@@ -6,7 +6,7 @@
   &::-webkit-scrollbar {
     display: none;
   }
-  padding: 108px clamp(22px, 4vw, 56px) 60px;
+  padding: 32px clamp(22px, 4vw, 56px) 60px;
   background:
     radial-gradient(60% 45% at 85% -5%, var(--accent-soft), transparent 60%),
     radial-gradient(45% 40% at -10% 30%, color-mix(in srgb, var(--accent-2) 8%, transparent), transparent 60%),

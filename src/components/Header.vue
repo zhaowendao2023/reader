@@ -19,15 +19,42 @@ const searchInput = ref(null);
 const searchExpanded = ref(false);
 let searchTimer = null;
 
+// 三个独立断点：<640 手机、短横屏（高≤480 横放）、以及 640–899 窄屏。
+// 宽高都靠 CSS 决定栏高，这里只负责决定搜索的形态，避免 JS/CSS 两套判定。
+const phoneQuery = window.matchMedia("(max-width: 639px)");
+const shortLandscapeQuery = window.matchMedia("(max-height: 480px) and (orientation: landscape)");
+const touchQuery = window.matchMedia("(pointer: coarse)");
+const isPhone = ref(phoneQuery.matches);
+const isShortLandscape = ref(shortLandscapeQuery.matches);
+const isTouch = ref(touchQuery.matches || (navigator.maxTouchPoints || 0) > 0);
+const compactHeader = computed(() => isPhone.value || isShortLandscape.value);
+
+const pageTitle = computed(() => {
+  // 开发夹具：`#/?longtitle=1` 用超长标题验证省略规则（生产构建不生效）。
+  if (import.meta.env.DEV && route.query.longtitle) {
+    return "这是一条用于验收超长标题省略行为的页面标题：全局顶栏重做与窄屏适配说明";
+  }
+  return route.meta?.title || "朝闻道";
+});
+const pageEyebrow = computed(() => route.meta?.nav?.index || "");
+
 // 搜索是全局能力，但不应该在每个页面都占据完整输入框。
-// 主界面和搜索页适合直接输入，其它资料浏览页用按钮按需展开，设置页隐藏。
+// 手机 / 短横屏一律先收成图标；桌面只在主界面和搜索页常驻输入框，设置页无入口。
 const searchMode = computed(() => {
+  if (route.path === "/settings") return "none";
+  if (compactHeader.value) return "icon";
   if (route.path === "/" || route.path === "/search") return "full";
-  if (["/shelf", "/browse", "/tags", "/recent"].includes(route.path)) return "button";
-  return "hidden";
+  if (["/shelf", "/browse", "/tags", "/recent"].includes(route.path)) return "icon";
+  return "none";
 });
 
-const showSearchInput = computed(() => searchMode.value === "full" || searchExpanded.value);
+// 图标态点开后的整行输入；整行态（桌面主界面/搜索页）始终展开。
+const rowExpanded = computed(() => searchMode.value === "icon" && searchExpanded.value);
+const showSearchInput = computed(() => searchMode.value === "full" || rowExpanded.value);
+// 搜索页本身就是结果页：关键词同步到顶栏后不能再弹一层重复结果。
+const searchResultsVisible = computed(
+  () => route.path !== "/search" && ui.searchOpen && !!ui.searchQuery.trim()
+);
 
 // 「最近」范围跟当前主界面视图；其它页面一律全部。
 const recentScope = computed(() => {
@@ -65,6 +92,14 @@ const itemMeta = (item) => {
   return tag ? `#${tag} · ${meta}` : meta;
 };
 
+// 搜索展开态只有「输入框 + 取消」：取消是触屏唯一的退出入口，命中区固定 44×44。
+const cancelSearch = () => {
+  ui.searchQuery = "";
+  ui.searchOpen = false;
+  searchExpanded.value = false;
+  searchInput.value?.blur();
+};
+
 const clearSearch = () => {
   ui.searchQuery = "";
   ui.searchOpen = false;
@@ -72,8 +107,8 @@ const clearSearch = () => {
 };
 
 const openSearch = async () => {
-  if (searchMode.value === "hidden") return;
-  searchExpanded.value = true;
+  if (searchMode.value === "none") return;
+  if (searchMode.value === "icon") searchExpanded.value = true;
   await nextTick();
   searchInput.value?.focus();
 };
@@ -121,21 +156,30 @@ const onGlobalKeydown = (e) => {
     e.preventDefault();
     openSearch();
   } else if (e.key === "Escape" && document.activeElement === searchInput.value) {
-    ui.searchQuery = "";
-    ui.searchOpen = false;
-    searchInput.value?.blur();
-    if (searchMode.value === "button") searchExpanded.value = false;
-  } else if (e.key === "Escape" && searchExpanded.value && searchMode.value === "button") {
-    ui.searchOpen = false;
-    searchExpanded.value = false;
+    cancelSearch();
+  } else if (e.key === "Escape" && rowExpanded.value) {
+    cancelSearch();
   }
 };
 
 const onDocClick = (e) => {
-  if (!e.target?.closest?.(".tb-search-wrap, .tb-search-launcher")) {
+  if (!e.target?.closest?.(".tb-search-wrap, .tb-search-btn, .search-results")) {
     ui.searchOpen = false;
-    if (searchMode.value === "button") searchExpanded.value = false;
+    if (searchMode.value === "icon") searchExpanded.value = false;
   }
+};
+
+// 标题区即窗口拖动区（已移除原来的整条 tb-drag，它曾吃掉顶栏中间的点击）。
+const onTitleMouseDown = (e) => {
+  if (!isWindows.value || e.button !== 0) return;
+  if (e.target.closest("button, input")) return;
+  appWindow.startDragging();
+};
+
+const syncMedia = () => {
+  isPhone.value = phoneQuery.matches;
+  isShortLandscape.value = shortLandscapeQuery.matches;
+  isTouch.value = touchQuery.matches || (navigator.maxTouchPoints || 0) > 0;
 };
 
 watch(
@@ -149,177 +193,208 @@ watch(
 onMounted(() => {
   window.addEventListener("keydown", onGlobalKeydown);
   document.addEventListener("click", onDocClick);
+  phoneQuery.addEventListener("change", syncMedia);
+  shortLandscapeQuery.addEventListener("change", syncMedia);
+  touchQuery.addEventListener("change", syncMedia);
 });
 
 onUnmounted(() => {
   window.removeEventListener("keydown", onGlobalKeydown);
   document.removeEventListener("click", onDocClick);
+  phoneQuery.removeEventListener("change", syncMedia);
+  shortLandscapeQuery.removeEventListener("change", syncMedia);
+  touchQuery.removeEventListener("change", syncMedia);
   clearTimeout(searchTimer);
 });
 </script>
 
 <template>
-  <div class="topbar-wrap">
-    <header class="topbar" data-tauri-drag-region>
-      <div class="tb-left">
-        <div v-if="showSearchInput" class="tb-search-wrap">
-          <div class="tb-search">
-            <Icon id="search" :size="16" class="tb-search-ico" />
-            <input
-              ref="searchInput"
-              v-model="ui.searchQuery"
-              class="tb-search-input"
-              placeholder="搜索书架与文件"
-              spellcheck="false"
-              @focus="ui.searchOpen = true"
-              @keydown.enter="showAllResults"
-            />
-            <button v-if="ui.searchQuery" class="tb-search-clear" title="清空" @click="clearSearch">
-              <Icon id="x" :size="13" />
-            </button>
-            <span v-else class="tb-search-key mono">/</span>
-          </div>
+  <header class="topbar" :class="{ searching: rowExpanded }" data-tauri-drag-region>
+    <div class="tb-title" @mousedown="onTitleMouseDown">
+      <span v-if="pageEyebrow" class="tb-eyebrow mono">{{ pageEyebrow }}</span>
+      <span v-if="pageEyebrow" class="tb-sep" aria-hidden="true"></span>
+      <span class="tb-name" :title="pageTitle">{{ pageTitle }}</span>
+    </div>
 
-          <transition name="drop">
-            <div v-if="ui.searchOpen && ui.searchQuery.trim()" class="search-drop glass">
-              <div v-if="ui.searching" class="search-drop-empty">搜索中…</div>
-              <template v-else-if="topItems.length">
-                <button
-                  v-for="item in topItems"
-                  :key="item.pathKey"
-                  class="search-drop-item"
-                  @click="pickItem(item)"
-                >
-                  <span class="sdi-ico"><Icon :id="itemIcon(item)" :size="15" /></span>
-                  <span class="sdi-name">{{ item.name }}</span>
-                  <span class="sdi-meta mono">{{ itemMeta(item) }}</span>
-                </button>
-                <button class="search-drop-all" @click="showAllResults">
-                  <span>查看全部 {{ ui.searchItems.length }} 条结果</span>
-                  <Icon id="chevron-right" :size="14" />
-                </button>
-              </template>
-              <div v-else class="search-drop-empty">无匹配结果</div>
-            </div>
-          </transition>
+    <div class="tb-actions">
+      <div v-if="showSearchInput" class="tb-search-wrap">
+        <div class="tb-search">
+          <Icon id="search" :size="16" class="tb-search-ico" />
+          <input
+            ref="searchInput"
+            v-model="ui.searchQuery"
+            class="tb-search-input"
+            placeholder="搜索书架与文件"
+            spellcheck="false"
+            @focus="ui.searchOpen = true"
+            @keydown.enter="showAllResults"
+          />
+          <button v-if="ui.searchQuery" class="tb-search-clear" title="清空" @click="clearSearch">
+            <Icon id="x" :size="13" />
+          </button>
+          <span v-else class="tb-search-key mono">/</span>
         </div>
-        <button
-          v-else-if="searchMode === 'button'"
-          class="tb-btn tb-search-launcher"
-          title="搜索"
-          aria-label="搜索"
-          @click="openSearch"
-        >
-          <Icon id="search" :size="19" />
+      </div>
+      <button
+        v-else-if="searchMode === 'icon'"
+        class="tb-btn tb-search-btn"
+        title="搜索"
+        aria-label="搜索"
+        @click="openSearch"
+      >
+        <Icon id="search" :size="19" />
+      </button>
+
+      <button v-if="rowExpanded" class="tb-cancel" title="取消搜索" @click="cancelSearch">取消</button>
+
+      <button
+        v-if="!rowExpanded"
+        class="tb-btn tb-recent"
+        :class="{ 'is-active': route.path === '/recent' }"
+        title="最近"
+        aria-label="最近"
+        @click="openRecent"
+      >
+        <Icon id="history" :size="19" />
+      </button>
+
+      <div v-if="isWindows" class="tb-win">
+        <span class="tb-win-sep" aria-hidden="true"></span>
+        <button class="tb-btn tb-win-btn" title="最小化" @click="appWindow.minimize()">
+          <Icon id="minus" :size="16" />
         </button>
-        <button
-          class="tb-btn tb-recent"
-          :class="{ 'is-active': route.path === '/recent' }"
-          title="最近"
-          aria-label="最近"
-          @click="openRecent"
-        >
-          <Icon id="history" :size="19" />
+        <button class="tb-btn tb-win-btn tb-close" title="关闭" @click="appWindow.close()">
+          <Icon id="x" :size="16" />
         </button>
       </div>
+    </div>
+  </header>
 
-      <div v-if="isWindows" class="tb-drag" data-tauri-drag-region @mousedown="appWindow.startDragging"></div>
-
-      <div class="tb-right">
-        <button v-if="isWindows" class="tb-btn" title="最小化" @click="appWindow.minimize()">
-          <Icon id="minus" :size="18" />
+  <!-- 结果层与内容区同级：它天然止于底栏上沿，不铺到窗口底，也不会被底栏盖住。 -->
+  <div v-if="searchResultsVisible" class="search-results">
+    <div class="search-results-inner">
+      <p class="sr-hint mono">
+        {{
+          isTouch
+            ? "输入即搜；点结果打开，点「取消」关闭"
+            : "输入即搜 · Esc 关闭 · Enter 查看全部"
+        }}
+      </p>
+      <div v-if="ui.searching" class="sr-empty">搜索中…</div>
+      <template v-else-if="topItems.length">
+        <div class="sr-list">
+          <button
+            v-for="item in topItems"
+            :key="item.pathKey"
+            class="search-drop-item"
+            @click="pickItem(item)"
+          >
+            <span class="sdi-ico"><Icon :id="itemIcon(item)" :size="15" /></span>
+            <span class="sdi-name">{{ item.name }}</span>
+            <span class="sdi-meta mono">{{ itemMeta(item) }}</span>
+          </button>
+        </div>
+        <button class="search-drop-all" @click="showAllResults">
+          <span>查看全部 {{ ui.searchItems.length }} 条结果</span>
+          <Icon id="chevron-right" :size="14" />
         </button>
-        <button v-if="isWindows" class="tb-btn tb-close" title="关闭" @click="appWindow.close()">
-          <Icon id="x" :size="18" />
-        </button>
-      </div>
-    </header>
+      </template>
+      <div v-else class="sr-empty">无匹配结果</div>
+    </div>
   </div>
 </template>
 
 <style scoped lang="scss">
-.topbar-wrap {
-  position: absolute;
-  top: 14px;
-  left: 18px;
-  right: 18px;
-  z-index: 30;
-  pointer-events: none;
-}
-
+/* 贴边、入流、不悬浮：栏高只随断点变化，安全区叠加在栏内。 */
 .topbar {
-  pointer-events: none;
-  height: 52px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 0;
-}
-
-.tb-left,
-.tb-right {
-  pointer-events: auto;
+  position: relative;
+  z-index: 30;
+  flex: 0 0 auto;
+  height: calc(56px + var(--safe-top, 0px));
+  padding: var(--safe-top, 0px) max(24px, var(--safe-right, 0px)) 0 max(24px, var(--safe-left, 0px));
   display: flex;
   align-items: center;
   gap: 8px;
+  background: color-mix(in srgb, var(--bg-1) 82%, transparent);
+  backdrop-filter: blur(16px) saturate(1.3);
+  border-bottom: 1px solid var(--line);
+}
+
+.tb-title {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   height: 100%;
 }
 
-.tb-btn {
-  width: 36px;
-  height: 36px;
-  display: grid;
-  place-items: center;
-  border: none;
-  background: transparent;
-  color: var(--text-2);
-  border-radius: 10px;
-  cursor: pointer;
-  transition: all 0.25s var(--ease-out);
-
-  &:hover {
-    background: color-mix(in srgb, var(--text-1) 8%, transparent);
-    color: var(--text-1);
-    transform: translateY(-1px);
-  }
-
-  &.tb-close:hover {
-    background: rgba(229, 72, 77, 0.14);
-    color: #ff5c4d;
-  }
+.tb-eyebrow {
+  flex: 0 0 auto;
+  font-size: 10px;
+  letter-spacing: 0.22em;
+  color: var(--text-3);
 }
 
-/* 顶栏本身不可见，只让独立操作保留轻量玻璃底。 */
-.tb-right .tb-btn,
-.tb-search-launcher,
-.tb-recent {
-  border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--bg-1) 72%, transparent);
-  backdrop-filter: blur(14px) saturate(1.25);
-  box-shadow: 0 4px 16px color-mix(in srgb, #000 10%, transparent);
+.tb-sep {
+  flex: 0 0 auto;
+  width: 1px;
+  height: 20px;
+  background: var(--line-strong);
+  margin: 0 2px;
 }
 
-.tb-recent.is-active {
-  border-color: transparent;
-  background: var(--accent-soft);
-  color: var(--accent);
+.tb-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-1);
 }
 
-.tb-search {
-  position: relative;
+.tb-actions {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 8px;
-  width: min(320px, 30vw);
-  height: 36px;
-  padding: 0 12px;
+  min-width: 0;
+}
+
+/* 搜索展开时只有输入框可收缩：标题让位，动作与窗控不参与收缩。 */
+.topbar.searching .tb-title {
+  display: none;
+}
+
+.topbar.searching .tb-actions {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.tb-search-wrap {
+  position: relative;
+  width: min(320px, 26vw);
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.topbar.searching .tb-search-wrap {
+  flex: 1 1 0;
+  width: auto;
+}
+
+.tb-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 38px;
+  padding: 0 10px;
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: color-mix(in srgb, var(--bg-1) 55%, transparent);
-  backdrop-filter: blur(14px) saturate(1.25);
-  box-shadow: var(--shadow-1);
-  transition: border-color 0.25s, box-shadow 0.25s;
+  background: color-mix(in srgb, var(--bg-1) 70%, transparent);
+  transition: border-color 0.18s, box-shadow 0.18s;
 
   &:focus-within {
     border-color: var(--accent);
@@ -333,7 +408,7 @@ onUnmounted(() => {
 }
 
 .tb-search-input {
-  flex: 1;
+  flex: 1 1 0;
   min-width: 0;
   border: none;
   outline: none;
@@ -355,10 +430,6 @@ onUnmounted(() => {
   border-radius: 6px;
 }
 
-.tb-search-wrap {
-  position: relative;
-}
-
 .tb-search-clear {
   width: 22px;
   height: 22px;
@@ -370,7 +441,7 @@ onUnmounted(() => {
   background: transparent;
   color: var(--text-3);
   cursor: pointer;
-  transition: all 0.2s;
+  transition: background 0.2s, color 0.2s;
 
   &:hover {
     background: color-mix(in srgb, var(--text-1) 10%, transparent);
@@ -378,19 +449,122 @@ onUnmounted(() => {
   }
 }
 
-.search-drop {
-  position: absolute;
-  top: calc(100% + 8px);
-  left: 0;
-  width: min(400px, 68vw);
-  max-height: 420px;
+.tb-btn {
+  flex: 0 0 auto;
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border: none;
+  background: transparent;
+  color: var(--text-2);
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background 0.18s, color 0.18s;
+
+  &:hover {
+    background: color-mix(in srgb, var(--text-1) 8%, transparent);
+    color: var(--text-1);
+  }
+}
+
+.tb-recent.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.tb-close:hover {
+  background: rgba(229, 72, 77, 0.14);
+  color: #ff5c4d;
+}
+
+.tb-cancel {
+  flex: 0 0 44px;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 13px;
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.18s, color 0.18s;
+
+  &:hover {
+    background: color-mix(in srgb, var(--text-1) 8%, transparent);
+    color: var(--text-1);
+  }
+}
+
+/* 窗控是固定组：不参与收缩，窄窗里优先挤压输入框。 */
+.tb-win {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tb-win-sep {
+  width: 1px;
+  height: 20px;
+  background: var(--line);
+  margin: 0 4px;
+}
+
+.tb-win .tb-btn {
+  width: 34px;
+  height: 34px;
+}
+
+/* ===== 结果层 ===== */
+.search-results {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+  background: var(--bg-0);
+}
+
+.search-results-inner {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  max-width: 860px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  padding: 12px clamp(22px, 4vw, 56px) 14px;
+}
+
+.sr-hint {
+  flex: 0 0 auto;
+  margin: 0 0 8px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--text-3);
+}
+
+.sr-list {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
-  padding: 8px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--bg-1);
-  box-shadow: var(--shadow-2);
-  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sr-empty {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  font-size: 12.5px;
+  color: var(--text-3);
 }
 
 .search-drop-item {
@@ -440,12 +614,12 @@ onUnmounted(() => {
 }
 
 .search-drop-all {
+  flex: 0 0 40px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   width: 100%;
-  height: 40px;
-  margin-top: 6px;
+  margin-top: 8px;
   padding: 0 12px;
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -453,87 +627,66 @@ onUnmounted(() => {
   color: var(--accent);
   font-size: 12.5px;
   cursor: pointer;
-  transition: border-color 0.2s, transform 0.2s var(--ease-out);
+  transition: border-color 0.2s;
 
   &:hover {
     border-color: var(--accent);
-    transform: translateY(-1px);
   }
 }
 
-.search-drop-empty {
-  padding: 18px 12px;
-  font-size: 12.5px;
-  color: var(--text-3);
-  text-align: center;
-}
-
-.drop-enter-active,
-.drop-leave-active {
-  transition: opacity 0.18s var(--ease-out), transform 0.18s var(--ease-out);
-}
-
-.drop-enter-from,
-.drop-leave-to {
-  opacity: 0;
-  transform: translateY(-6px);
-}
-
-.tb-drag {
-  pointer-events: auto;
-  flex: 1 1 auto;
-  align-self: stretch;
-  min-width: 48px;
-  height: 100%;
-}
-
-/* ===== 手机断点：搜索撑满、按钮加大、隐藏键盘提示 ===== */
-@media (max-width: 900px) {
+/* ===== 断点 ===== */
+@media (max-width: 899px) {
   .topbar {
-    height: 56px;
+    padding: var(--safe-top, 0px) max(16px, var(--safe-right, 0px)) 0 max(16px, var(--safe-left, 0px));
     gap: 8px;
   }
 
-  .tb-left {
-    flex: 1 1 auto;
-    min-width: 0;
-    gap: 6px;
-  }
-
-  .tb-right {
-    gap: 4px;
-  }
-
-  /* 搜索框占满剩余宽度（替代固定的 min(320px,30vw)） */
   .tb-search-wrap {
-    flex: 1 1 auto;
-    min-width: 0;
-  }
-
-  .tb-search {
-    width: 100%;
-    height: 42px;
-  }
-
-  /* 触屏无键盘，隐藏 "/" 快捷键徽标 */
-  .tb-search-key {
-    display: none;
-  }
-
-  .tb-btn {
-    width: 42px;
-    height: 42px;
-  }
-
-  /* 手机端结果下拉尽量贴近全宽 */
-  .search-drop {
-    width: calc(100vw - 36px);
-    left: 0;
+    width: min(260px, 34vw);
   }
 }
 
-/* 纯触屏（手机/平板）：强制各按钮达到 44px 触控目标 */
-@media (hover: none) and (max-width: 900px) {
+@media (max-width: 639px) {
+  .topbar {
+    height: calc(52px + var(--safe-top, 0px));
+    padding: var(--safe-top, 0px) max(12px, var(--safe-right, 0px)) 0 max(12px, var(--safe-left, 0px));
+    gap: 4px;
+  }
+
+  .tb-eyebrow,
+  .tb-sep {
+    display: none;
+  }
+
+  .tb-name {
+    font-size: 15.5px;
+  }
+
+  .tb-actions {
+    gap: 6px;
+  }
+
+  .tb-btn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .tb-search {
+    height: 44px;
+  }
+
+  .search-results-inner {
+    padding: 10px 12px 14px;
+  }
+
+  /* 触屏没有键盘，隐藏 "/" 快捷键徽标 */
+  .tb-search-key {
+    display: none;
+  }
+}
+
+/* 触屏平板（640–899）：动作也放大到 44，窗控保持 34。 */
+@media (hover: none) and (max-width: 899px) {
   .tb-btn {
     width: 44px;
     height: 44px;
@@ -544,11 +697,24 @@ onUnmounted(() => {
   }
 }
 
-/* 触屏无悬停语义：禁用顶栏按钮的位移反馈（颜色/背景反馈保留） */
-@media (hover: none) {
-  .tb-btn:hover,
-  .search-drop-all:hover {
-    transform: none;
+/* 短横屏：顶栏 48，只留图标；点开后再铺满整行。 */
+@media (max-height: 480px) and (orientation: landscape) {
+  .topbar {
+    height: calc(48px + var(--safe-top, 0px));
+  }
+
+  .tb-btn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .tb-search {
+    height: 44px;
+  }
+
+  .tb-eyebrow,
+  .tb-sep {
+    display: none;
   }
 }
 </style>

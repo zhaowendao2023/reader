@@ -6,42 +6,44 @@ const shellChildren = [
     path: "",
     name: "Home",
     component: () => import("@/components/Home.vue"),
-    meta: { nav: { label: "主界面", icon: "home", index: "01" } },
+    meta: { title: "主界面", nav: { label: "主界面", icon: "home", index: "01" } },
   },
   {
     path: "shelf",
     name: "Shelf",
     component: () => import("@/components/Display.vue"),
-    meta: { nav: { label: "收藏", icon: "star", index: "02" } },
+    meta: { title: "收藏", nav: { label: "收藏", icon: "star", index: "02" } },
   },
   {
     path: "browse",
     name: "Browse",
     component: () => import("@/components/FileBrowser.vue"),
-    meta: { nav: { label: "文件夹预览", icon: "folder", index: "03" } },
+    meta: { title: "文件夹预览", nav: { label: "文件夹预览", icon: "folder", index: "03" } },
   },
   {
     path: "search",
     name: "Search",
     component: () => import("@/components/SearchPage.vue"),
+    meta: { title: "搜索" },
   },
   {
     path: "tags",
     name: "Tags",
     component: () => import("@/components/TagBrowse.vue"),
-    meta: { nav: { label: "标签", icon: "tag", index: "04" } },
+    meta: { title: "标签", nav: { label: "标签", icon: "tag", index: "04" } },
   },
   {
     path: "settings",
     name: "Settings",
     component: () => import("@/components/Settings.vue"),
-    meta: { nav: { label: "设置", icon: "settings", index: "05", foot: true } },
+    meta: { title: "设置", nav: { label: "设置", icon: "settings", index: "05", foot: true } },
   },
   // 顶栏图标进入，不进导航项。
   {
     path: "recent",
     name: "Recent",
     component: () => import("@/components/Recent.vue"),
+    meta: { title: "最近" },
   },
 ];
 

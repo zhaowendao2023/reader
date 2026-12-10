@@ -6,7 +6,7 @@
   &::-webkit-scrollbar {
     display: none;
   }
-  padding: 96px clamp(22px, 4vw, 56px) 60px;
+  padding: 24px clamp(22px, 4vw, 56px) 60px;
   background: var(--bg-0);
 }
 
@@ -171,7 +171,7 @@
 
 @media (max-width: 900px) {
   .recent-page {
-    padding: 84px 16px 100px;
+    padding: 24px 16px 100px;
   }
 }
 

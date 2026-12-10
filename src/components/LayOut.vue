@@ -52,7 +52,7 @@
     <!-- 主区域 -->
     <main class="main-area">
       <Header />
-      <div class="view-stage">
+      <div v-show="!searchResultsOpen" class="view-stage">
         <RouterView v-slot="{ Component }">
           <keep-alive>
             <component :is="Component" />
@@ -99,6 +99,12 @@ const mainNavItems = computed(() => navItems.filter((item) => !item.foot));
 const footNavItem = navItems.find((item) => item.foot);
 const menuValue = computed(() => route.name || "");
 
+// 搜索结果显示时内容区让位：结果层与内容区是同级的 flex 子项，
+// 天然止于底栏上沿，不会被底栏盖住。
+const searchResultsOpen = computed(
+  () => route.path !== "/search" && ui.searchOpen && !!ui.searchQuery.trim()
+);
+
 const go = (name) => {
   // 已在该路由也触发一次 reset，让视图直接回到本栏目的主界面
   if (route.name !== name) router.push({ name });
@@ -109,6 +115,12 @@ const go = (name) => {
 <style scoped lang="scss">
 .app-shell {
   --rail-w: 72px;
+  /* 安全区只叠加一次：系统栏变量（Android 写入 px）与 env() 取较大值，
+     避免 edge-to-edge 下同一块刘海被算两遍。 */
+  --safe-top: max(var(--sys-top, 0px), env(safe-area-inset-top));
+  --safe-bottom: max(var(--sys-bottom, 0px), env(safe-area-inset-bottom));
+  --safe-left: max(var(--sys-left, 0px), env(safe-area-inset-left));
+  --safe-right: max(var(--sys-right, 0px), env(safe-area-inset-right));
   position: relative;
   height: 100vh;
   overflow: hidden;
@@ -122,7 +134,7 @@ const go = (name) => {
 /* ===== 侧栏 ===== */
 .nav-rail {
   position: absolute;
-  top: var(--sys-top, 0);
+  top: var(--safe-top);
   left: 0;
   bottom: 0;
   z-index: 20;
@@ -301,18 +313,22 @@ const go = (name) => {
 /* ===== 主区域 ===== */
 .main-area {
   position: absolute;
-  top: var(--sys-top, 0);
+  top: 0;
   right: 0;
   bottom: 0;
   left: var(--rail-w);
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
   transition: left 0.24s var(--ease-out), background-color 0.3s var(--ease-out);
   background: var(--bg-0);
 }
 
+/* 内容区从顶栏下沿开始，自己滚动；滚动内容在栏下沿被裁切。 */
 .view-stage {
-  position: absolute;
-  inset: 0;
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow: hidden;
 }
 
@@ -335,6 +351,7 @@ const go = (name) => {
 
   .main-area {
     left: 0;
+    bottom: calc(58px + var(--safe-bottom));
     transition: none !important;
   }
 
@@ -347,8 +364,8 @@ const go = (name) => {
     z-index: 25;
     display: flex;
     align-items: stretch;
-    height: calc(58px + var(--sys-bottom, 0));
-    padding-bottom: var(--sys-bottom, 0);
+    height: calc(58px + var(--safe-bottom));
+    padding-bottom: var(--safe-bottom);
     background: color-mix(in srgb, var(--bg-1) 92%, transparent);
     border-top: 1px solid var(--line);
     box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.06);
@@ -395,6 +412,25 @@ const go = (name) => {
     &:active {
       opacity: 0.7;
     }
+  }
+}
+
+/* 短横屏（高≤480 且横放）：底栏收成 48px，只留图标。 */
+@media (max-width: 899px) and (max-height: 480px) and (orientation: landscape) {
+  .main-area {
+    bottom: calc(48px + var(--safe-bottom));
+  }
+
+  .mobile-tabbar {
+    height: calc(48px + var(--safe-bottom));
+  }
+
+  .tab-item {
+    gap: 0;
+  }
+
+  .tab-label {
+    display: none;
   }
 }
 

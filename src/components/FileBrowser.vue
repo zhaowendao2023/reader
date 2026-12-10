@@ -551,7 +551,7 @@ watch(
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding: 148px 18px 0;
+  padding: 16px 18px 0;
   background:
     radial-gradient(50% 40% at 10% 0%, color-mix(in srgb, var(--accent-2) 7%, transparent), transparent 60%),
     var(--bg-0);
@@ -559,11 +559,10 @@ watch(
 
 /* 面包屑 */
 .browser-bar {
-  position: absolute;
-  top: 78px;
-  left: 18px;
-  right: 18px;
+  position: relative;
   z-index: 5;
+  flex: 0 0 auto;
+  width: 100%;
   height: 50px;
   display: flex;
   align-items: center;
@@ -915,6 +914,13 @@ watch(
       color: var(--accent);
       border-color: var(--accent);
     }
+  }
+}
+
+/* 窄屏：内容区左右边距收紧到顶栏同一档 */
+@media (max-width: 899px) {
+  .browser {
+    padding: 12px 12px 0;
   }
 }
 
