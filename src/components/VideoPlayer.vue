@@ -522,10 +522,8 @@ onUnmounted(() => {
       </button>
       <div class="head-titles" data-tauri-drag-region>
         <h1 class="head-title" data-tauri-drag-region>{{ fileName || "未载入影片" }}</h1>
-        <div v-if="state?.codec || files.length > 1" class="head-meta mono">
-          <span v-if="files.length > 1">{{ index + 1 }} / {{ files.length }}</span>
-          <i v-if="state?.codec && files.length > 1"></i>
-          <span v-if="state?.codec">{{ state.codec }}</span>
+        <div v-if="state?.codec" class="head-meta mono">
+          <span>{{ state.codec }}</span>
         </div>
       </div>
       <div class="top-drag" data-tauri-drag-region></div>
