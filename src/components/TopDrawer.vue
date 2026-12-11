@@ -20,6 +20,14 @@ const isTextBook = computed(() =>
   bookInfo.value &&
   (bookInfo.value.ext.endsWith("epub") || bookInfo.value.ext.endsWith("mobi"))
 );
+// 阅读器顶栏随书籍格式切换纸色 / 黑色渐变；kicker 只说明当前格式
+const isComicBook = computed(() =>
+  bookInfo.value &&
+  (bookInfo.value.ext.endsWith("cbz") || bookInfo.value.ext.endsWith("zip"))
+);
+const kicker = computed(() =>
+  isTextBook.value ? "01 / TEXT · 文字书" : isComicBook.value ? "01 / COMIC · 漫画" : "01 / READER · 阅读"
+);
 
 const saveCss = () => booksStore.setCss();
 
@@ -55,12 +63,15 @@ const quit = async () => {
 
 <template>
   <transition name="bar">
-    <header v-if="show" class="reader-bar top glass" data-tauri-drag-region>
-      <button class="bar-ico" title="返回" @click="quit">
-        <Icon id="arrow-left" :size="19" />
+    <header v-if="show" class="reader-bar" :class="{ 'reader-bar--comic': isComicBook }" data-tauri-drag-region>
+      <button class="bar-back" title="返回" @click="quit">
+        <Icon id="arrow-left" :size="20" />
       </button>
-      <div class="bar-title" data-tauri-drag-region>
-        <n-ellipsis :tooltip="false">{{ bookInfo.title }}</n-ellipsis>
+      <div class="bar-titles" data-tauri-drag-region>
+        <span class="bar-kicker">{{ kicker }}</span>
+        <div class="bar-title" data-tauri-drag-region>
+          <n-ellipsis :tooltip="false">{{ bookInfo.title }}</n-ellipsis>
+        </div>
       </div>
       <div class="bar-drag" data-tauri-drag-region @mousedown="appWindow.startDragging"></div>
       <div class="bar-page mono">{{ String(now).padStart(2, "0") }}<i>/</i>{{ index.total }}</div>
@@ -69,6 +80,11 @@ const quit = async () => {
       </button>
     </header>
   </transition>
+
+  <!-- 隐藏态保留左上角幽灵返回：无卡片、无投影，0.62 透明度 -->
+  <button v-if="!show" class="reader-ghost-back" title="返回" @click="quit">
+    <Icon id="arrow-left" :size="20" />
+  </button>
 
   <transition name="fade">
     <div v-if="showModal" class="settings-mask" @click="showModal = false">
@@ -118,76 +134,153 @@ const quit = async () => {
 </template>
 
 <style scoped lang="scss">
-/* 顶部悬浮条 */
+/* 贴边沉浸栏：通栏、无圆角、无投影。文字页用纸色渐变，漫画/图片页用黑色渐变。 */
 .reader-bar {
+  --safe-top: max(var(--sys-top, 0px), env(safe-area-inset-top, 0px));
+  --safe-left: max(12px, var(--sys-left, 0px), env(safe-area-inset-left, 0px));
+  --safe-right: max(12px, var(--sys-right, 0px), env(safe-area-inset-right, 0px));
+  --bar-h: 56px;
+
   position: fixed;
-  top: 14px;
-  left: 50%;
-  transform: translateX(-50%);
+  top: 0;
+  left: 0;
+  right: 0;
   z-index: 300;
+  height: calc(var(--bar-h) + var(--safe-top));
+  padding: var(--safe-top) var(--safe-right) 0 var(--safe-left);
   display: flex;
   align-items: center;
   gap: 10px;
-  width: min(760px, calc(100vw - 40px));
-  height: 54px;
-  padding: 0 8px 0 10px;
-  border-radius: 16px;
-  box-shadow: var(--shadow-2);
-
-  &.top {
-    top: 14px;
-  }
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--bgc, #0b0b0e) 96%, transparent) 0%,
+    color-mix(in srgb, var(--bgc, #0b0b0e) 60%, transparent) 62%,
+    transparent 100%
+  );
+  color: var(--text-1);
 }
 
+.reader-bar--comic {
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.62) 0%, rgba(0, 0, 0, 0.28) 62%, transparent 100%);
+  color: #f4f1e9;
+}
+
+.bar-back,
 .bar-ico {
-  width: 38px;
-  height: 38px;
   display: grid;
   place-items: center;
   border: none;
   background: transparent;
-  color: var(--text-2);
-  border-radius: 11px;
+  color: inherit;
   cursor: pointer;
-  transition: all 0.22s var(--ease-out);
+  transition: background 0.2s, color 0.2s;
   flex-shrink: 0;
 
   &:hover {
-    background: color-mix(in srgb, var(--text-1) 8%, transparent);
-    color: var(--text-1);
+    background: color-mix(in srgb, var(--text-1) 10%, transparent);
   }
 }
 
-.bar-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-1);
+.reader-bar--comic .bar-back:hover,
+.reader-bar--comic .bar-ico:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+/* 返回 44×44 命中区，设置 40 */
+.bar-back {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+}
+
+.bar-ico {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+}
+
+.bar-titles {
+  flex: 1 1 0;
   min-width: 0;
-  max-width: 300px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.bar-kicker {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  line-height: 1;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.reader-bar--comic .bar-kicker {
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.bar-title {
+  font-family: var(--sans);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: inherit;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
 }
 
 .bar-drag {
-  flex: 1;
+  flex: 0 0 40px;
   height: 100%;
-  min-width: 40px;
 }
 
 .bar-page {
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 5px 12px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
   font-size: 11px;
   letter-spacing: 0.14em;
   color: var(--text-2);
   white-space: nowrap;
+  flex-shrink: 0;
 
   i {
     font-style: normal;
     color: var(--text-3);
+  }
+}
+
+.reader-bar--comic .bar-page,
+.reader-bar--comic .bar-page i {
+  color: rgba(255, 255, 255, 0.62);
+}
+
+/* 隐藏态幽灵返回：0.62 透明度，无卡片、无投影 */
+.reader-ghost-back {
+  position: fixed;
+  z-index: 299;
+  top: calc(max(var(--sys-top, 0px), env(safe-area-inset-top, 0px)) + 8px);
+  left: max(12px, var(--sys-left, 0px), env(safe-area-inset-left, 0px));
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--text-1) 8%, transparent);
+  color: var(--text-2);
+  opacity: 0.62;
+  cursor: pointer;
+  transition: opacity 0.28s var(--ease-out), background 0.2s, color 0.2s;
+
+  &:hover {
+    opacity: 0.9;
+    color: var(--text-1);
   }
 }
 
@@ -306,18 +399,38 @@ const quit = async () => {
   }
 }
 
-/* 过渡 */
+/* 手机 <640：栏高 52，标题与 kicker 单行省略 */
+@media (max-width: 639px) {
+  .reader-bar {
+    --bar-h: 52px;
+    gap: 6px;
+  }
+
+  .bar-title {
+    font-size: 14px;
+  }
+
+  .bar-kicker {
+    font-size: 9px;
+  }
+}
+
+/* 短横屏（高 ≤480 且横放）：栏高 48 */
+@media (max-height: 480px) and (orientation: landscape) {
+  .reader-bar {
+    --bar-h: 48px;
+  }
+}
+
+/* 过渡：只做淡出/上移，不再和居中定位的 translateX 打架 */
 .bar-enter-active,
 .bar-leave-active {
-  transition: all 0.45s var(--ease-spring);
+  transition: opacity 0.28s var(--ease-out), transform 0.28s var(--ease-out);
 }
-.bar-enter-from {
-  opacity: 0;
-  transform: translateX(-50%) translateY(-24px) scale(0.96);
-}
+.bar-enter-from,
 .bar-leave-to {
   opacity: 0;
-  transform: translateX(-50%) translateY(-24px) scale(0.96);
+  transform: translateY(-10px);
 }
 
 .fade-enter-active,

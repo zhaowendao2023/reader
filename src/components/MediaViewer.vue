@@ -338,8 +338,14 @@ const savePackPosition = () => {
 };
 
 // 翻页入口：统一走 flipTo（滑动），不再瞬间替换。
-const next = () => void flipTo(1);
-const prev = () => void flipTo(-1);
+const next = () => {
+  pokeChrome();
+  void flipTo(1);
+};
+const prev = () => {
+  pokeChrome();
+  void flipTo(-1);
+};
 
 const init = async () => {
   const single = route.query.path;
@@ -410,6 +416,7 @@ const openAllFilesSettings = async () => {
 const retryPermission = () => init();
 
 const onKey = (e) => {
+  pokeChrome();
   if (e.key === "ArrowRight") {
     e.preventDefault();
     next();
@@ -425,6 +432,9 @@ const goBack = () => {
   if (window.history.length > 1) router.back();
   else router.push("/");
 };
+
+// 桌面端鼠标移动视为交互：只在栏已显示时延长停留，不用移动把栏唤出。
+const onChromePointerMove = () => pokeChrome();
 
 // 最长边适应：横图（宽>高）宽度撑满舞台、竖图/方图高度撑满舞台；
 // 算出 zoom=1 时的基准宽高，缩放（围绕舞台中心）在此之上进行。
@@ -477,11 +487,46 @@ const resetZoom = () => {
   panY.value = 0;
 };
 
-// 悬浮栏显隐：上下栏（顶栏/底部翻页 pill）默认隐藏，单击画面切换显示/消失。
+// 悬浮栏显隐：进入时先展示 1.8s，随后淡出；最后一次交互后 3s 自动隐藏。
+// 单击画面切换显示/消失；隐藏态保留左上角幽灵返回，退出永远可发现。
 // 与双击放大并存：单击有延迟判定，若命中双击窗口则不再切换悬浮栏。
+const CHROME_INTRO_MS = 1800;
+const CHROME_IDLE_MS = 3000;
 const showChrome = ref(false);
+let chromeTimer = null;
+
+const clearChromeTimer = () => {
+  if (chromeTimer) {
+    clearTimeout(chromeTimer);
+    chromeTimer = null;
+  }
+};
+
+const armChromeTimer = (ms) => {
+  clearChromeTimer();
+  chromeTimer = setTimeout(() => {
+    chromeTimer = null;
+    showChrome.value = false;
+  }, ms);
+};
+
+// 栏已显示时刷新自动隐藏计时；隐藏态不因滑动/按键被动弹出。
+const pokeChrome = () => {
+  if (showChrome.value) armChromeTimer(CHROME_IDLE_MS);
+};
+
+const hideChrome = () => {
+  clearChromeTimer();
+  showChrome.value = false;
+};
+
 const toggleChrome = () => {
-  showChrome.value = !showChrome.value;
+  if (showChrome.value) {
+    hideChrome();
+    return;
+  }
+  showChrome.value = true;
+  armChromeTimer(CHROME_IDLE_MS);
 };
 
 // Ctrl+滚轮缩放（非被动监听，见 onMounted；Chrome 轨迹板双指捏合也走此事件）
@@ -522,9 +567,13 @@ const {
 onMounted(async () => {
   alive = true;
   enterSystemUIImmersive();
+  // 进入页面先展示完整栏与底部翻页条，1.8s 后淡出只剩幽灵返回。
+  showChrome.value = true;
+  armChromeTimer(CHROME_INTRO_MS);
   await init();
   window.addEventListener("keydown", onKey);
   window.addEventListener("resize", applyFit);
+  window.addEventListener("mousemove", onChromePointerMove, { passive: true });
   // Ctrl+滚轮缩放需要 preventDefault（非被动），用命令式监听
   stageRef.value?.addEventListener("wheel", onStageWheel, { passive: false });
 });
@@ -534,12 +583,14 @@ onUnmounted(() => {
   imageSource.dispose();
   pointer.dispose();
   clearTimeout(pageTimer);
+  clearChromeTimer();
   exitSystemUIImmersive();
   // 保存当前看图位置（防抖定时器可能还没触发写盘）
   savePackPosition();
   void flushProgress();
   window.removeEventListener("keydown", onKey);
   window.removeEventListener("resize", applyFit);
+  window.removeEventListener("mousemove", onChromePointerMove);
   stageRef.value?.removeEventListener("wheel", onStageWheel);
   // 释放两层自持的 URL（gif/被淘汰的）；缓存内（回看可复用）的交给 displayCache
   for (const l of layers.value) releaseLayer(l);
@@ -565,6 +616,11 @@ onUnmounted(() => {
         {{ String(index + 1).padStart(2, "0") }} / {{ String(images.length).padStart(2, "0") }}
       </div>
     </header>
+
+    <!-- 隐藏态幽灵返回：无卡片、无投影，保证随时可退出 -->
+    <button class="ghost-back" title="返回" @click="goBack">
+      <Icon id="arrow-left" :size="20" />
+    </button>
 
     <div
       ref="stageRef"

@@ -506,6 +506,12 @@ const headerMeta = computed(() => {
   --p-accent: var(--accent);
   --p-accent-2: #3b6fd6;
 
+  /* 系统栏与浏览器安全区只叠加一次；页头高度由 --bar-h 决定 */
+  --safe-top: max(var(--sys-top, 0px), env(safe-area-inset-top, 0px));
+  --safe-left: max(24px, var(--sys-left, 0px), env(safe-area-inset-left, 0px));
+  --safe-right: max(24px, var(--sys-right, 0px), env(safe-area-inset-right, 0px));
+  --bar-h: 56px;
+
   position: fixed;
   inset: 0;
   overflow-y: auto;
@@ -532,43 +538,37 @@ const headerMeta = computed(() => {
   user-select: none;
 }
 
+/* 贴边 sticky 页头：与外壳同一套底色 + 1px 下边线，内容从页头下沿开始。 */
 .top-chrome {
   position: sticky;
   top: 0;
-  z-index: 5;
-  margin: 16px 22px 0;
-  min-height: 64px;
+  z-index: 20;
+  height: calc(var(--bar-h) + var(--safe-top));
+  padding: var(--safe-top) var(--safe-right) 0 var(--safe-left);
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 10px 12px;
-  border: 1px solid var(--p-line);
-  border-radius: 18px;
-  background:
-    linear-gradient(180deg, color-mix(in srgb, var(--p-text) 4%, transparent), color-mix(in srgb, var(--p-text) 1%, transparent)),
-    var(--p-panel);
-  backdrop-filter: blur(22px) saturate(1.3);
-  box-shadow: var(--shadow-1);
+  gap: 10px;
+  background: color-mix(in srgb, var(--bg-1) 92%, transparent);
+  border-bottom: 1px solid var(--p-line);
+  backdrop-filter: blur(16px) saturate(1.3);
 }
 
 .circle-btn {
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   flex-shrink: 0;
   display: grid;
   place-items: center;
-  border: 1px solid var(--p-line);
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--p-text) 5%, transparent);
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
   color: var(--p-text-2);
   cursor: pointer;
-  backdrop-filter: blur(10px);
-  transition: transform 0.25s var(--ease-out), border-color 0.25s, color 0.25s;
+  transition: background 0.2s, color 0.2s;
 
   &:hover {
     color: var(--p-text);
-    border-color: var(--p-accent);
-    transform: translateY(-2px);
+    background: color-mix(in srgb, var(--p-text) 8%, transparent);
   }
 }
 
@@ -577,41 +577,57 @@ const headerMeta = computed(() => {
   flex: 0 1 auto;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 3px;
 
   .kicker {
-    font-size: 9px;
-    letter-spacing: 0.24em;
+    display: block;
+    font-size: 9.5px;
+    line-height: 1;
+    letter-spacing: 0.22em;
     color: var(--p-text-3);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .kicker::before {
+    display: none;
   }
 }
 
 .top-drag {
   flex: 1 1 auto;
   align-self: stretch;
-  min-width: 48px;
+  min-width: 24px;
   height: 100%;
 }
 
 .head-title {
-  font-family: var(--serif);
-  font-size: clamp(22px, 3vw, 34px);
-  font-weight: 800;
-  line-height: 1.05;
-  letter-spacing: 0.04em;
+  min-width: 0;
+  font-family: var(--sans);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.02em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .head-meta {
-  flex-shrink: 0;
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 10px;
-  letter-spacing: 0.16em;
+  font-size: 11px;
+  letter-spacing: 0.12em;
   color: var(--p-text-2);
+  white-space: nowrap;
+  overflow: hidden;
+
+  span {
+    white-space: nowrap;
+  }
 
   i {
     width: 4px;
@@ -892,9 +908,31 @@ const headerMeta = computed(() => {
   }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 639px) {
+  .pack-page {
+    --bar-h: 52px;
+    --safe-left: max(12px, var(--sys-left, 0px), env(safe-area-inset-left, 0px));
+    --safe-right: max(12px, var(--sys-right, 0px), env(safe-area-inset-right, 0px));
+  }
+
+  .top-chrome {
+    gap: 4px;
+  }
+
+  .head-titles .kicker {
+    font-size: 9px;
+    letter-spacing: 0.16em;
+  }
+
+  .head-title {
+    font-size: 14px;
+  }
+
+  /* 320 下 kicker、标题与「视频 0 · 图片 3」都保持单行 */
   .head-meta {
-    display: none;
+    gap: 6px;
+    font-size: 10px;
+    letter-spacing: 0.06em;
   }
 
   .pack-scroll {
@@ -903,6 +941,13 @@ const headerMeta = computed(() => {
 
   .pack-actions {
     padding: 18px 14px 4px;
+  }
+}
+
+/* 短横屏（高 ≤480 且横放）：页头 48 */
+@media (max-height: 480px) and (orientation: landscape) {
+  .pack-page {
+    --bar-h: 48px;
   }
 }
 

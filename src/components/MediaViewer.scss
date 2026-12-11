@@ -8,6 +8,13 @@
   --p-accent: #5b8cff;
   --p-accent-2: #9db8ff;
 
+  /* 系统栏与浏览器安全区只叠加一次，栏高与内边距都从这里取值 */
+  --safe-top: max(var(--sys-top, 0px), env(safe-area-inset-top, 0px));
+  --safe-left: max(12px, var(--sys-left, 0px), env(safe-area-inset-left, 0px));
+  --safe-right: max(12px, var(--sys-right, 0px), env(safe-area-inset-right, 0px));
+  --safe-bottom: max(var(--sys-bottom, 0px), env(safe-area-inset-bottom, 0px));
+  --bar-h: 56px;
+
   position: fixed;
   inset: 0;
   overflow: hidden;
@@ -33,28 +40,23 @@
   user-select: none;
 }
 
+/* 沉浸页顶栏：通栏渐变，无卡片、无圆角、无投影、无内缩。 */
 .top-chrome {
   position: absolute;
-  top: 16px;
-  left: 22px;
-  right: 22px;
-  height: 64px;
+  top: 0;
+  left: 0;
+  right: 0;
   z-index: 4;
+  height: calc(var(--bar-h) + var(--safe-top));
+  padding: var(--safe-top) var(--safe-right) 0 var(--safe-left);
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 0 10px 0 12px;
-  border: 1px solid var(--p-line);
-  border-radius: 18px;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.012)),
-    rgba(8, 8, 12, 0.58);
-  backdrop-filter: blur(22px) saturate(1.3);
-  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
+  gap: 10px;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.62) 0%, rgba(0, 0, 0, 0.28) 62%, transparent 100%);
   opacity: 0;
-  transform: translateY(-12px);
+  transform: translateY(-10px);
   pointer-events: none;
-  transition: opacity 0.3s var(--ease-out), transform 0.3s var(--ease-out);
+  transition: opacity 0.28s var(--ease-out), transform 0.28s var(--ease-out);
 
   .show-chrome & {
     opacity: 1;
@@ -64,51 +66,62 @@
 }
 
 .circle-btn {
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   flex-shrink: 0;
   display: grid;
   place-items: center;
-  border: 1px solid var(--p-line);
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.045);
-  color: var(--p-text-2);
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.82);
   cursor: pointer;
-  backdrop-filter: blur(10px);
-  transition: transform 0.25s var(--ease-out), border-color 0.25s, color 0.25s;
+  transition: background 0.2s, color 0.2s;
 
   &:hover {
     color: #fff;
-    border-color: rgba(255, 255, 255, 0.34);
-    background: rgba(255, 255, 255, 0.08);
-    transform: translateY(-1px);
+    background: rgba(255, 255, 255, 0.1);
   }
 }
 
 .head-titles {
+  flex: 1 1 0;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 3px;
 
   .kicker {
-    color: var(--p-text-3);
+    display: block;
+    font-size: 9.5px;
+    font-weight: 500;
+    line-height: 1;
+    letter-spacing: 0.22em;
+    text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.55);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .kicker::before {
+    display: none;
   }
 }
 
 .top-drag {
-  flex: 1 1 auto;
+  flex: 0 0 32px;
   align-self: stretch;
-  min-width: 48px;
   height: 100%;
 }
 
 .head-title {
-  font-family: var(--serif);
-  font-size: clamp(16px, 1.8vw, 22px);
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  line-height: 1.15;
+  min-width: 0;
+  font-family: var(--sans);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  line-height: 1.2;
   color: var(--p-text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -117,14 +130,36 @@
 
 .head-meta {
   margin-left: auto;
-  padding: 6px 12px;
-  border: 1px solid var(--p-line);
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.03);
-  color: var(--p-text-2);
-  font-size: 10px;
-  letter-spacing: 0.16em;
-  backdrop-filter: blur(10px);
+  flex: 0 0 auto;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: rgba(255, 255, 255, 0.62);
+  white-space: nowrap;
+}
+
+/* 隐藏态幽灵返回：0.62 透明度，无卡片、无投影 */
+.ghost-back {
+  position: absolute;
+  z-index: 3;
+  top: calc(var(--safe-top) + 8px);
+  left: var(--safe-left);
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.3);
+  color: rgba(255, 255, 255, 0.9);
+  opacity: 0;
+  pointer-events: none;
+  cursor: pointer;
+  transition: opacity 0.28s var(--ease-out);
+}
+
+.media-page:not(.show-chrome) .ghost-back {
+  opacity: 0.62;
+  pointer-events: auto;
 }
 
 .stage {
@@ -268,14 +303,14 @@
   position: absolute;
   left: 0;
   right: 0;
-  bottom: 18px;
+  bottom: calc(14px + var(--safe-bottom));
   z-index: 4;
   display: flex;
   justify-content: center;
   opacity: 0;
   transform: translateY(12px);
   pointer-events: none;
-  transition: opacity 0.3s var(--ease-out), transform 0.3s var(--ease-out);
+  transition: opacity 0.28s var(--ease-out), transform 0.28s var(--ease-out);
 
   .show-chrome & {
     opacity: 1;
@@ -288,23 +323,24 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 8px;
-  border-radius: 999px;
+  height: 42px;
+  padding: 0 8px;
+  border-radius: 12px;
   border: 1px solid var(--p-line);
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.012)),
     rgba(8, 8, 12, 0.58);
-  backdrop-filter: blur(22px) saturate(1.3);
+  backdrop-filter: blur(14px) saturate(1.3);
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
 }
 
 .pill-btn {
-  width: 38px;
-  height: 38px;
+  width: 40px;
+  height: 40px;
   display: grid;
   place-items: center;
   border: none;
-  border-radius: 50%;
+  border-radius: 8px;
   background: transparent;
   color: var(--p-text-2);
   cursor: pointer;
@@ -348,4 +384,48 @@
   font-size: 11px;
   letter-spacing: 0.16em;
   color: var(--p-text-2);
+}
+
+/* 手机 <640：栏高 52，kicker / 标题 / 计数全部单行省略，底栏只留翻页与计数 */
+@media (max-width: 639px) {
+  .media-page {
+    --bar-h: 52px;
+  }
+
+  .top-chrome {
+    gap: 6px;
+  }
+
+  .head-titles .kicker {
+    font-size: 9px;
+  }
+
+  .head-title {
+    font-size: 14px;
+  }
+
+  .head-meta {
+    font-size: 10px;
+    letter-spacing: 0.06em;
+  }
+
+  .pill-label {
+    display: none;
+  }
+
+  .pill-center {
+    gap: 6px;
+    padding: 0 2px;
+  }
+}
+
+/* 短横屏（高 ≤480 且横放）：顶栏 48，底部翻页条收薄 */
+@media (max-height: 480px) and (orientation: landscape) {
+  .media-page {
+    --bar-h: 48px;
+  }
+
+  .pill {
+    height: 40px;
+  }
 }

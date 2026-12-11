@@ -5,7 +5,43 @@ import { enterSystemUIImmersive, exitSystemUIImmersive } from "../utils/systemBa
 
 const containerRef = ref(null);
 const route = useRoute();
-const show = ref(false);
+
+// 顶栏/底部翻页条显隐：进入时展示 1.8s，随后淡出；最后一次交互后 3s 自动隐藏。
+// 点中间 60%×60% 区域切换显示/收起；隐藏态保留左上角幽灵返回。
+const CHROME_INTRO_MS = 1800;
+const CHROME_IDLE_MS = 3000;
+const show = ref(true);
+let chromeTimer = null;
+
+const clearChromeTimer = () => {
+  if (chromeTimer) {
+    clearTimeout(chromeTimer);
+    chromeTimer = null;
+  }
+};
+
+const armChromeTimer = (ms) => {
+  clearChromeTimer();
+  chromeTimer = setTimeout(() => {
+    chromeTimer = null;
+    show.value = false;
+  }, ms);
+};
+
+// 交互唤醒并重新计时；鼠标移动/按键也可唤出完整栏。
+const pokeChrome = () => {
+  show.value = true;
+  armChromeTimer(CHROME_IDLE_MS);
+};
+
+const toggleChrome = () => {
+  if (show.value) {
+    clearChromeTimer();
+    show.value = false;
+    return;
+  }
+  pokeChrome();
+};
 const indexState = ref({
   nowIndex: 0,
   total: 0,
@@ -50,9 +86,17 @@ const boxShow = (e) => {
     y >= centerY &&
     y <= centerY + centerHeight;
   if (isInCenter) {
-    show.value = !show.value;
+    toggleChrome();
   }
 };
+
+// 点击栏/坞内控件也算交互：仅在栏已显示时延长 3s 停留
+const onRootPointerDown = () => {
+  if (show.value) armChromeTimer(CHROME_IDLE_MS);
+};
+
+const onRootMouseMove = () => pokeChrome();
+const onRootKey = () => pokeChrome();
 
 const moveMethods = {
   left: () => {
@@ -74,15 +118,23 @@ const moveMethods = {
 provide("moveMethods", moveMethods);
 onMounted(() => {
   enterSystemUIImmersive();
+  // 进入阅读页先完整展示 1.8s，之后靠交互唤出
+  show.value = true;
+  armChromeTimer(CHROME_INTRO_MS);
+  window.addEventListener("mousemove", onRootMouseMove, { passive: true });
+  window.addEventListener("keydown", onRootKey);
 });
 onUnmounted(() => {
+  clearChromeTimer();
+  window.removeEventListener("mousemove", onRootMouseMove);
+  window.removeEventListener("keydown", onRootKey);
   exitSystemUIImmersive();
   void flushProgress();
 });
 </script>
 
 <template>
-  <div class="reader-root">
+  <div class="reader-root" @pointerdown="onRootPointerDown">
     <div class="reader-drag" data-tauri-drag-region></div>
     <TopDrawer />
     <div class="reader-stage" @click="boxShow">
